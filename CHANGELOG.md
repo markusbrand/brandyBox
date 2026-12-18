@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.2](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.1...brandybox-v1.4.2) (2026-12-18)
+
+
+### Bug Fixes
+
+* consolidate outstanding desktop sync, onboarding, and telemetry fixes ([046e196](https://github.com/markusbrand/brandyBox/commit/046e1968ad26ed12b62837b43adca52da6d7bd9b))
+
 ## [1.4.1](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.0...brandybox-v1.4.1) (2026-12-18)
 
 
