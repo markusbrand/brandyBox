@@ -22,4 +22,4 @@ In **Settings → Appearance**, the web app can set the full-page background fro
 - [Client troubleshooting](client/troubleshooting.md)
 - [Releasing](releasing.md)
 - [License](license.md) — Apache 2.0
-- [README](https://github.com/markusbrand/brandyBox/blob/master/README.md) in the repo for installation and run instructions.
+- [README](https://github.com/markusbrand/brandyBox/blob/main/README.md) in the repo for installation and run instructions.

@@ -39,7 +39,7 @@ Update these to the new version before tagging (or use `scripts/release.sh`):
 
 ## Option A: Create release from current HEAD (recommended)
 
-Use this when you want to release the current state of `master` with a new version number.
+Use this when you want to release the current state of `main` with a new version number.
 
 1. **Bump versions** (edit files above or run the release script):
    ```bash
@@ -49,7 +49,7 @@ Use this when you want to release the current state of `master` with a new versi
 
 2. **Push branch and tag**:
    ```bash
-   git push origin master
+   git push origin main
    git push origin v0.2.3
    ```
 
@@ -77,7 +77,7 @@ Use a verification branch containing the changes and workflow definitions you wa
 1. **Desktop:** In **Actions** → **[Build Client for Release](../.github/workflows/build-client-release.yml)** → **Run workflow**, leave `release_tag` empty. Leave `build_ref` empty too so the workflow builds the selected branch. Confirm all four matrix jobs succeed and download their bundles from the workflow run’s **Artifacts** section. These are Actions workflow artifacts only; nothing is attached to a GitHub release.
 2. **Backend:** In **Actions** → **[Publish Backend to GHCR](../.github/workflows/publish-backend-image.yml)** → **Run workflow**, set `verify_only` to `true`. Confirm the build succeeds for both `linux/amd64` and `linux/arm64`. This skips GHCR login and push; the run does not provide a downloadable backend image.
 
-Normal publishing is unchanged: publishing a GitHub release triggers both workflows, and a manual desktop run with `release_tag` still attaches bundles to the specified release. The backend still publishes on matching pushes to `master` or `main` and on manual runs with the default `verify_only: false`.
+Normal publishing is unchanged: publishing a GitHub release triggers both workflows, and a manual desktop run with `release_tag` still attaches bundles to the specified release. The backend still publishes on matching pushes to `main` and on manual runs with the default `verify_only: false`.
 
 Build success does not verify OS integrations. Separately install and smoke-test the desktop bundles on the applicable native platforms: keyring credential storage and retrieval, tray hide and quit, autostart, notifications, and folder selection and opening where supported.
 
@@ -86,6 +86,6 @@ Build success does not verify OS integrations. Separately install and smoke-test
 | Step | Action |
 |------|--------|
 | 1 | Bump versions (script or manually), commit, tag (e.g. `v0.2.3`). |
-| 2 | `git push origin master && git push origin v0.2.3` |
+| 2 | `git push origin main && git push origin v0.2.3` |
 | 3 | GitHub → Releases → Draft new release → select tag → Publish. |
 | 4 | Workflows build client assets and backend image automatically. |

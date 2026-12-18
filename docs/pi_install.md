@@ -23,7 +23,7 @@ You can run the backend without cloning the repository by using the pre-built Do
 1.  **Prepare configuration**:
     ```bash
     mkdir -p ~/brandybox && cd ~/brandybox
-    curl -sL https://raw.githubusercontent.com/markusbrand/brandyBox/master/backend/.env.example -o .env
+    curl -sL https://raw.githubusercontent.com/markusbrand/brandyBox/main/backend/.env.example -o .env
     # Edit .env and set at least BRANDYBOX_JWT_SECRET, BRANDYBOX_ADMIN_EMAIL, and BRANDYBOX_ADMIN_INITIAL_PASSWORD
     ```
 2.  **Run with Docker**:

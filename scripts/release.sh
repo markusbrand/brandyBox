@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bump version to the given semver (e.g. 0.2.3), commit, and create tag v<version>.
 # Usage: ./scripts/release.sh 0.2.3
-# Does not push; run: git push origin master && git push origin v0.2.3
+# Does not push; run: git push origin main && git push origin v0.2.3
 
 set -euo pipefail
 
@@ -56,5 +56,5 @@ git -C "$ROOT" tag -a "$TAG" -m "Release $TAG"
 
 echo "Done. Version bumped and tag $TAG created."
 echo "Note: Release Please also automates this when using Conventional Commits."
-echo "Push with: git push origin master && git push origin $TAG"
+echo "Push with: git push origin main && git push origin $TAG"
 echo "Then create the release on GitHub: https://github.com/markusbrand/brandyBox/releases/new?tag=$TAG"
