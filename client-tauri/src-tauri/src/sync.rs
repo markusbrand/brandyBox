@@ -22,7 +22,7 @@ struct SyncStateFile {
 
 fn is_ignored(path_str: &str) -> bool {
     let normalized = path_str.replace('\\', "/");
-    if normalized.contains("/.git/") || normalized.starts_with(".git/") {
+    if normalized.split('/').any(|part| part.eq_ignore_ascii_case(".git")) {
         return true;
     }
     if normalized.contains("/.brandybox/") || normalized.starts_with(".brandybox/") || normalized == ".brandybox" {
@@ -282,7 +282,6 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
 
     let mut state = load_sync_state();
     let last_synced: HashSet<String> = state.paths.iter().cloned().collect();
-    let prev_downloaded: HashSet<String> = state.downloaded_paths.iter().cloned().collect();
 
     set_progress("listing", 0, 0);
     let local_list = list_local(local_root);
@@ -350,7 +349,7 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
         to_delete_remote.clear();
     }
 
-    let to_delete_local: HashSet<String> = last_synced.difference(&current_remote).cloned().collect();
+    let to_delete_local: HashSet<String> = last_synced.difference(&current_remote).filter(|p| !is_ignored(p)).cloned().collect();
 
     let mut to_del_remote: Vec<String> = to_delete_remote.into_iter().collect();
     to_del_remote.sort_by(|a, b| b.matches('/').count().cmp(&a.matches('/').count()));
@@ -360,81 +359,6 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
 
     let to_del_local_set: HashSet<String> = to_del_local.iter().cloned().collect();
     let to_del_remote_set: HashSet<String> = to_del_remote.iter().cloned().collect();
-
-    let total_work = to_del_remote.len() + to_del_local.len()
-        + current_remote.difference(&current_local).filter(|p| !is_ignored(p)).count()
-        + current_local.difference(&current_remote).filter(|p| !is_ignored(p)).count();
-    let total_work = total_work as u64;
-    let mut done = 0u64;
-
-    for path in &to_del_remote {
-        set_progress("delete_server", done, total_work);
-        if let Err(e) = client.delete_file(path) {
-            let err_code = classify_error(&e);
-            enqueue_diagnostic_event(crate::api::DiagnosticEventPayload {
-                trace_id: Some(trace_id.clone()),
-                created_at: Some(chrono::Utc::now().to_rfc3339()),
-                client_type: config::get_client_type().to_string(),
-                device_name: config::get_device_name(),
-                level: "ERROR".to_string(),
-                category: "sync.delete".to_string(),
-                error_code: err_code.to_string(),
-                message: format!("Delete server {}: {}", path, e),
-                context_json: Some(serde_json::json!({ "path": path }).to_string()),
-            });
-            return Err(format!("Delete server {}: {}", path, e));
-        }
-        state.file_hashes.remove(path);
-        done += 1;
-    }
-    let mut failed_local_deletions: HashSet<String> = HashSet::new();
-    for path in &to_del_local {
-        set_progress("delete_local", done, total_work);
-        let full = match safe_local_path(local_root, path) {
-            Some(p) => p,
-            None => {
-                log::warn!("delete_local: skipping unsafe path: {}", path);
-                done += 1;
-                continue;
-            }
-        };
-        if full.exists() && full.is_file() {
-            if let Err(e) = std::fs::remove_file(&full) {
-                log::warn!("Delete local {}: {}, keeping in synced state to avoid resurrection", path, e);
-                failed_local_deletions.insert(path.clone());
-                let err_code = classify_error(&e.to_string());
-                enqueue_diagnostic_event(crate::api::DiagnosticEventPayload {
-                    trace_id: Some(trace_id.clone()),
-                    created_at: Some(chrono::Utc::now().to_rfc3339()),
-                    client_type: config::get_client_type().to_string(),
-                    device_name: config::get_device_name(),
-                    level: "ERROR".to_string(),
-                    category: "sync.delete_local".to_string(),
-                    error_code: err_code.to_string(),
-                    message: format!("Delete local {}: {}", path, e),
-                    context_json: Some(serde_json::json!({ "path": path }).to_string()),
-                });
-            } else {
-                state.file_hashes.remove(path);
-                let mut parent = full.parent();
-                while let Some(p) = parent {
-                    if p != local_root && p.read_dir().map(|mut d| d.next().is_none()).unwrap_or(false) {
-                        let _ = std::fs::remove_dir(p);
-                        parent = p.parent();
-                    } else {
-                        break;
-                    }
-                }
-            }
-        } else {
-            state.file_hashes.remove(path);
-        }
-        done += 1;
-    }
-
-    let remaining_local: HashSet<String> = current_local.difference(&to_del_local_set).cloned().collect();
-    let remaining_remote: HashSet<String> = current_remote.difference(&to_del_remote_set).cloned().collect();
-
 
     let mut to_download: Vec<String> = current_remote
         .difference(&current_local)
@@ -507,6 +431,103 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
         .map(|(path, _)| path.clone())
         .collect();
 
+    let total_work = (to_del_remote.len() + to_del_local.len() + to_download.len() + to_upload.len()) as u64;
+    let mut done = 0u64;
+
+    log::info!(
+        "Sync plan: {} to_download, {} to_upload, {} delete_server, {} delete_local",
+        to_download.len(),
+        to_upload.len(),
+        to_del_remote.len(),
+        to_del_local.len()
+    );
+
+    for path in &to_del_remote {
+        set_progress("delete_server", done, total_work);
+        if let Err(e) = client.delete_file(path) {
+            let err_code = classify_error(&e);
+            let err_msg = format!("Delete server {}: {}", path, e);
+            enqueue_diagnostic_event(crate::api::DiagnosticEventPayload {
+                trace_id: Some(trace_id.clone()),
+                created_at: Some(chrono::Utc::now().to_rfc3339()),
+                client_type: config::get_client_type().to_string(),
+                device_name: config::get_device_name(),
+                level: "ERROR".to_string(),
+                category: "sync.delete".to_string(),
+                error_code: err_code.to_string(),
+                message: err_msg.clone(),
+                context_json: Some(serde_json::json!({ "path": path }).to_string()),
+            });
+            enqueue_sync_summary(crate::api::SyncSummaryPayload {
+                trace_id: trace_id.clone(),
+                client_type: config::get_client_type().to_string(),
+                client_version: env!("CARGO_PKG_VERSION").to_string(),
+                device_name: config::get_device_name(),
+                started_at: started_at.clone(),
+                completed_at: Some(chrono::Utc::now().to_rfc3339()),
+                duration_ms: start_instant.elapsed().as_millis() as i64,
+                status: "failed".to_string(),
+                files_scanned: (local_list.len() + remote_list.len()) as i64,
+                files_uploaded: 0,
+                files_downloaded: 0,
+                failure_count: 1,
+                bytes_transferred: 0,
+                error_summary_json: Some(serde_json::json!({ "error": err_msg }).to_string()),
+            });
+            let _ = flush_telemetry_queue(client);
+            return Err(err_msg);
+        }
+        state.file_hashes.remove(path);
+        done += 1;
+    }
+    let mut failed_local_deletions: HashSet<String> = HashSet::new();
+    for path in &to_del_local {
+        set_progress("delete_local", done, total_work);
+        let full = match safe_local_path(local_root, path) {
+            Some(p) => p,
+            None => {
+                log::warn!("delete_local: skipping unsafe path: {}", path);
+                done += 1;
+                continue;
+            }
+        };
+        if full.exists() && full.is_file() {
+            if let Err(e) = std::fs::remove_file(&full) {
+                log::warn!("Delete local {}: {}, keeping in synced state to avoid resurrection", path, e);
+                failed_local_deletions.insert(path.clone());
+                let err_code = classify_error(&e.to_string());
+                enqueue_diagnostic_event(crate::api::DiagnosticEventPayload {
+                    trace_id: Some(trace_id.clone()),
+                    created_at: Some(chrono::Utc::now().to_rfc3339()),
+                    client_type: config::get_client_type().to_string(),
+                    device_name: config::get_device_name(),
+                    level: "ERROR".to_string(),
+                    category: "sync.delete_local".to_string(),
+                    error_code: err_code.to_string(),
+                    message: format!("Delete local {}: {}", path, e),
+                    context_json: Some(serde_json::json!({ "path": path }).to_string()),
+                });
+            } else {
+                state.file_hashes.remove(path);
+                let mut parent = full.parent();
+                while let Some(p) = parent {
+                    if p != local_root && p.read_dir().map(|mut d| d.next().is_none()).unwrap_or(false) {
+                        let _ = std::fs::remove_dir(p);
+                        parent = p.parent();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        } else {
+            state.file_hashes.remove(path);
+        }
+        done += 1;
+    }
+
+    let remaining_local: HashSet<String> = current_local.difference(&to_del_local_set).cloned().collect();
+    let remaining_remote: HashSet<String> = current_remote.difference(&to_del_remote_set).cloned().collect();
+
     let to_download_set: HashSet<String> = to_download.iter().cloned().collect();
     let to_upload_set: HashSet<String> = to_upload.iter().cloned().collect();
     let mut base_synced: HashSet<String> = remaining_local
@@ -517,14 +538,6 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
     for path in &failed_local_deletions {
         base_synced.insert(path.clone());
     }
-
-    log::info!(
-        "Sync plan: {} to_download, {} to_upload, {} delete_server, {} delete_local",
-        to_download.len(),
-        to_upload.len(),
-        to_del_remote.len(),
-        to_del_local.len()
-    );
 
     let mut bytes_downloaded = 0u64;
     let mut completed_downloads: HashSet<String> = HashSet::new();
@@ -558,16 +571,13 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
                 continue;
             }
         };
-        let skip = prev_downloaded.contains(path);
-        if skip && local_path.exists() && local_path.is_file() {
-            done += 1;
-            continue;
-        }
+        // A legacy resume marker alone doesn't prove the local file still matches.
         if let Some(hash) = remote_hashes.get(path) {
             if local_path.exists() && local_path.is_file() {
                 if let Some(local_hash) = compute_file_hash(&local_path) {
                     if local_hash == *hash {
                         state.file_hashes.insert(path.clone(), hash.clone());
+                        completed_downloads.insert(path.clone());
                         done += 1;
                         continue;
                     }
@@ -742,7 +752,7 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
         status: summary_status,
         files_scanned: (local_list.len() + remote_list.len()) as i64,
         files_uploaded: completed_uploads.len() as i64,
-        files_downloaded: completed_downloads.len() as i64,
+        files_downloaded: download_counter as i64,
         failure_count: total_failures,
         bytes_transferred: (bytes_downloaded + bytes_uploaded) as i64,
         error_summary_json: summary_error_json,
@@ -751,7 +761,7 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
 
     log::info!(
         "Sync cycle complete: {} downloaded ({} bytes), {} skipped, {} uploaded ({} bytes), {} synced paths{}",
-        completed_downloads.len(),
+        download_counter,
         bytes_downloaded,
         skipped_downloads.len(),
         completed_uploads.len(),
@@ -962,6 +972,14 @@ mod tests {
     }
 
     #[test]
+    fn test_ignores_git_metadata_at_any_depth() {
+        for path in [".git", "project/.git", "project\\.GIT", ".git/config", "project/.git/HEAD"] {
+            assert!(is_ignored(path), "should ignore {path}");
+        }
+        assert!(!is_ignored("project/.gitignore"));
+    }
+
+    #[test]
     fn test_is_ignored_tmp_download() {
         assert!(is_ignored("file.tmp_download"));
         assert!(is_ignored("nested/path/.file.txt.tmp_download"));
@@ -1125,6 +1143,102 @@ mod tests {
 
         state.file_hashes.remove("deleted.txt");
         assert_eq!(state.file_hashes.len(), 0);
+    }
+
+    #[test]
+    fn test_sync_delete_failure_records_summary_and_flushes_telemetry() {
+        let _lock = crate::config::ENV_MUTEX.lock().unwrap();
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let temp_dir = std::env::temp_dir().join(format!("test_sync_del_tel_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let sync_dir = temp_dir.join("sync_folder");
+        let _ = std::fs::create_dir_all(&sync_dir);
+        let config_dir = temp_dir.join("config");
+        let _ = std::fs::create_dir_all(&config_dir);
+
+        std::fs::write(sync_dir.join("modified.txt"), b"new local content").unwrap();
+        std::fs::write(sync_dir.join("removed_on_server.txt"), b"old content").unwrap();
+        let previous_config = std::env::var_os("BRANDYBOX_CONFIG_DIR");
+        std::env::set_var("BRANDYBOX_CONFIG_DIR", &config_dir);
+
+        let initial_state = SyncStateFile {
+            paths: vec!["to_remove.txt".into(), "removed_on_server.txt".into(), "modified.txt".into()],
+            file_hashes: [("modified.txt".into(), "old_hash".into())].into_iter().collect(),
+            ..Default::default()
+        };
+        save_sync_state(&initial_state);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base_url = format!("http://127.0.0.1:{}", port);
+
+        let telemetry_flushed = Arc::new(AtomicBool::new(false));
+        let telemetry_flushed_clone = telemetry_flushed.clone();
+
+        let server_thread = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if let Ok(mut s) = stream {
+                    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                    let mut reader = BufReader::new(&mut s);
+                    let mut req = String::new();
+                    reader.read_line(&mut req).unwrap();
+                    let mut header = String::new();
+                    loop {
+                        header.clear();
+                        if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" { break; }
+                    }
+                    if req.starts_with("GET /api/files/list") {
+                        let body = r#"[{"path":"to_remove.txt","mtime":100.0,"hash":"abc"},
+                                       {"path":"modified.txt","mtime":100.0,"hash":"old_hash"},
+                                       {"path":"new_remote.txt","mtime":100.0,"hash":"xyz"}]"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = s.write_all(resp.as_bytes());
+                    } else if req.starts_with("DELETE /api/files/delete") {
+                        let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = s.write_all(resp.as_bytes());
+                    } else if req.starts_with("POST /api/telemetry/events") {
+                        telemetry_flushed_clone.store(true, Ordering::SeqCst);
+                        // Return 500 so queue stays saved on disk for inspection
+                        let resp = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = s.write_all(resp.as_bytes());
+                        break;
+                    } else {
+                        panic!("Unexpected sync request: {req}");
+                    }
+                }
+            }
+        });
+
+        let mut client = ApiClient::new(base_url);
+        client.set_access_token(Some("dummy_token".to_string()));
+
+        let res = run_sync(&mut client, &sync_dir);
+        let queue = load_telemetry_queue();
+        match previous_config {
+            Some(path) => std::env::set_var("BRANDYBOX_CONFIG_DIR", path),
+            None => std::env::remove_var("BRANDYBOX_CONFIG_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(res.unwrap_err().contains("403"));
+        let progress = get_sync_progress().unwrap();
+        assert_eq!(progress.phase, "delete_server");
+        // Two deletions, one new download, and one upload of a modified file.
+        assert_eq!(progress.total, 4);
+        assert_eq!(queue.summaries.len(), 1);
+        assert_eq!(queue.summaries[0].status, "failed");
+        assert_eq!(queue.summaries[0].failure_count, 1);
+        assert_eq!(queue.events[0].trace_id.as_deref(), Some(queue.summaries[0].trace_id.as_str()));
+        assert!(telemetry_flushed.load(Ordering::SeqCst));
+        server_thread.join().unwrap();
     }
 }
 

@@ -105,11 +105,7 @@ async def create_user(
                 log.warning("Failed to send password email to %s: %s", payload.email, e)
                 raise RuntimeError("Email could not be sent. Check SMTP configuration.") from e
         else:
-            log.info(
-                "User %s created; SMTP not configured. Temporary password: %s",
-                payload.email,
-                temp_password,
-            )
+            log.info("User %s created; SMTP not configured", payload.email)
     return user, temp_password
 
 

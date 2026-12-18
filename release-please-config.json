@@ -46,6 +46,11 @@
           "jsonpath": "$.package.version"
         },
         {
+          "type": "toml",
+          "path": "client-tauri/src-tauri/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value == 'brandybox')].version"
+        },
+        {
           "type": "json",
           "path": "web/package.json",
           "jsonpath": "$.version"
