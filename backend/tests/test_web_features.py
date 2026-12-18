@@ -2,13 +2,18 @@
 
 import base64
 import uuid
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
-from app.oauth.models import OAuthExchange
 from app.auth.jwt import create_access_token, create_refresh_token
+from app.main import app
+from app.oauth import google_client
+from app.oauth.models import OAuthExchange
+from app.users.models import User
 
 
 @pytest.fixture
@@ -178,6 +183,91 @@ async def test_oauth_complete_success(client: TestClient, session_factory) -> No
     r = client.post("/api/auth/oauth/complete", json={"exchange": ex_id})
     assert r.status_code == 200, r.text
     assert "access_token" in r.json()
+
+
+@pytest.fixture
+async def oauth_user(session_factory):
+    email = "google-oauth-test@example.com"
+    async with session_factory() as session:
+        session.add(User(email=email, first_name="OAuth", last_name="Test", password_hash="unused"))
+    yield email
+    async with session_factory() as session:
+        await session.delete(await session.get_one(User, email))
+
+
+@pytest.mark.asyncio
+async def test_configured_google_oauth_flow(client: TestClient, monkeypatch, session_factory, oauth_user) -> None:
+    # Use HTTPS so the test client's cookie jar sends the secure state cookie on callback.
+    origin = "https://testserver"
+    callback_url = f"{origin}/api/auth/google/callback"
+    monkeypatch.setenv("BRANDYBOX_PUBLIC_BASE_URL", origin)
+    monkeypatch.setenv("BRANDYBOX_GOOGLE_CLIENT_ID", "test-google-client")
+    monkeypatch.setenv("BRANDYBOX_GOOGLE_CLIENT_SECRET", "test-google-secret")
+    google_sub = "test-google-subject"
+    provider_calls = []
+
+    def mock_google(request: httpx.Request) -> httpx.Response:
+        provider_calls.append((request.method, str(request.url)))
+        if request.method == "POST" and request.url == "https://oauth2.googleapis.com/token":
+            assert parse_qs(request.content.decode()) == {
+                "code": ["test-google-code"],
+                "client_id": ["test-google-client"],
+                "client_secret": ["test-google-secret"],
+                "redirect_uri": [callback_url],
+                "grant_type": ["authorization_code"],
+            }
+            return httpx.Response(200, json={"access_token": "test-google-access-token"})
+        if request.method == "GET" and request.url == "https://www.googleapis.com/oauth2/v3/userinfo":
+            assert request.headers["Authorization"] == "Bearer test-google-access-token"
+            return httpx.Response(200, json={"email": oauth_user, "sub": google_sub})
+        pytest.fail(f"Unexpected provider request: {request.method} {request.url}")
+
+    monkeypatch.setattr(google_client, "httpx", SimpleNamespace(
+        AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(mock_google), **kwargs),
+    ))
+
+    start = client.get(f"{origin}/api/auth/google/start", follow_redirects=False)
+    assert start.status_code == 302, start.text
+    consent = urlsplit(start.headers["location"])
+    assert (consent.scheme, consent.netloc, consent.path) == (
+        "https", "accounts.google.com", "/o/oauth2/v2/auth",
+    )
+    query = parse_qs(consent.query)
+    assert query["client_id"] == ["test-google-client"]
+    assert query["redirect_uri"] == [callback_url]
+    (state,) = query["state"]
+    assert start.cookies["oauth_state"] == state
+
+    callback = client.get(
+        callback_url, params={"code": "test-google-code", "state": state}, follow_redirects=False,
+    )
+    assert callback.status_code == 302, callback.text
+    login = urlsplit(callback.headers["location"])
+    assert (login.scheme, login.netloc, login.path) == ("https", "testserver", "/login")
+    (exchange,) = parse_qs(login.query)["exchange"]
+    assert provider_calls == [
+        ("POST", "https://oauth2.googleapis.com/token"),
+        ("GET", "https://www.googleapis.com/oauth2/v3/userinfo"),
+    ]
+    async with session_factory() as session:
+        assert (await session.get_one(User, oauth_user)).google_sub == google_sub
+
+    complete = client.post("/api/auth/oauth/complete", json={"exchange": exchange})
+    assert complete.status_code == 200, complete.text
+    assert client.post("/api/auth/oauth/complete", json={"exchange": exchange}).status_code == 401
+
+    def assert_signed_in(response: httpx.Response) -> None:
+        me = client.get(
+            "/api/users/me", headers={"Authorization": f"Bearer {response.json()['access_token']}"},
+        )
+        assert me.status_code == 200, me.text
+        assert me.json()["email"] == oauth_user
+        assert me.json()["is_admin"] is False
+
+    assert_signed_in(complete)
+    refreshed = client.post("/api/auth/refresh", json={"refresh_token": complete.json()["refresh_token"]})
+    assert refreshed.status_code == 200, refreshed.text
+    assert_signed_in(refreshed)
 
 
 def test_admin_clients_and_events(client: TestClient) -> None:

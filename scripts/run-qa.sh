@@ -10,14 +10,14 @@ if [ ! -x "$PYTHON" ]; then
   PYTHON=python3
 fi
 
-echo "=== 1/3 Client-tauri (cargo test) ==="
-(cd client-tauri/src-tauri && cargo test)
+echo "=== 1/4 Client-tauri (cargo test --locked) ==="
+(cd client-tauri/src-tauri && cargo test --locked)
 
 echo ""
 echo "=== 2/4 Web (npm run build) ==="
 (
   cd web
-  if [ -f package-lock.json ]; then npm ci; else npm install; fi
+  npm ci
   npm run build
 )
 

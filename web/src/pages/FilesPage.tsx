@@ -491,7 +491,7 @@ export default function FilesPage() {
         </Box>
       ) : null}
 
-      <Stack direction="row" spacing={1} sx={{ mb: 2 }} alignItems="center" flexWrap="wrap">
+      <Stack direction="row" spacing={1} sx={{ mb: 2, alignItems: "center", flexWrap: "wrap" }}>
         <Button
           variant="contained"
           component="label"
@@ -593,7 +593,7 @@ export default function FilesPage() {
             Upload from here, create a folder, or sync from the desktop app — files are listed from
             the server folder for your signed-in email.
           </Typography>
-          <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 1 }}>
+          <Stack direction="row" spacing={2} sx={{ justifyContent: "center", mt: 1 }}>
             <Button
               variant="contained"
               component="label"
@@ -620,7 +620,7 @@ export default function FilesPage() {
               <Typography variant="body2" color="text.secondary">
                 This folder is empty.
               </Typography>
-              <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 1 }}>
+              <Stack direction="row" spacing={2} sx={{ justifyContent: "center", mt: 1 }}>
                 <Button
                   variant="contained"
                   component="label"
@@ -660,7 +660,7 @@ export default function FilesPage() {
                     <ListItemText
                       primary=".."
                       secondary="Parent folder"
-                      primaryTypographyProps={{ fontWeight: 500 }}
+                      slotProps={{ primary: { sx: { fontWeight: 500 } } }}
                     />
                   </ListItemButton>
                 );
@@ -684,7 +684,7 @@ export default function FilesPage() {
                           ? "Empty folder"
                           : `${entry.childCount} item${entry.childCount === 1 ? "" : "s"}`
                       }
-                      primaryTypographyProps={{ fontWeight: 500 }}
+                      slotProps={{ primary: { sx: { fontWeight: 500 } } }}
                     />
                   </ListItemButton>
                 );
@@ -832,7 +832,7 @@ function renderParentRow(onUp: () => void, withDivider: boolean): ReactNode {
       <ListItemText
         primary=".."
         secondary="Parent folder"
-        primaryTypographyProps={{ fontWeight: 500 }}
+        slotProps={{ primary: { sx: { fontWeight: 500 } } }}
       />
     </ListItemButton>
   );

@@ -109,12 +109,12 @@ The **Tauri client** (`client-tauri/`) is the recommended desktop app.
 
 ```bash
 cd client-tauri
-npm install
+npm ci
 npm run tauri dev
 ```
 
 **Tauri – build from source** (create your own zip):  
-`cd client-tauri && npm install && npm run tauri:build`. Output under `src-tauri/target/release/bundle/`. See [client-tauri/README.md](client-tauri/README.md).
+`cd client-tauri && npm ci && npm run tauri:build`. Output under `src-tauri/target/release/bundle/`. See [client-tauri/README.md](client-tauri/README.md).
 
 ---
 
@@ -134,15 +134,32 @@ npm run tauri dev
 - [Installers](assets/installers/README_installers.md)
 - [E2E autonomous sync test](tests/e2e/README.md) – runs the **client-tauri** app; build first with `cd client-tauri && npm run tauri:build`, then `python -m tests.e2e.run_autonomous_sync` (requires test credentials and backend).
 - Development docs: `pip install mkdocs && mkdocs serve` then open http://127.0.0.1:8000, or `mkdocs build` for `site/`
-- **Full QA**: From repo root run `./scripts/run-qa.sh` (client-tauri tests, backend pytest, mkdocs build). Requires `.venv` with `pytest` and `mkdocs` (e.g. `pip install -r backend/requirements.txt mkdocs`).
+- **Full QA**: From repo root run `./scripts/run-qa.sh` (client-tauri tests, backend pytest, mkdocs build). Requires `.venv` with `pytest` and `mkdocs` (e.g. `pip install -r backend/requirements.lock mkdocs`).
 
 **Single venv for backend tests and docs:** From repo root, install backend deps (and optional mkdocs) into the project venv so `python -m pytest backend` and `run-qa.sh` work without changing into `backend/`:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate   # or .venv\Scripts\activate on Windows
-pip install -r backend/requirements.txt mkdocs
+pip install -r backend/requirements.lock mkdocs
 cd backend && pytest        # or: pytest backend (from root)
+```
+
+CI and Docker install `backend/requirements.lock`. To change a dependency, edit
+`backend/requirements.txt`, then regenerate the lock from the repository root
+with [uv](https://docs.astral.sh/uv/) (baseline generator: 0.12.3):
+
+```bash
+uv pip compile --universal --python-version 3.11 --no-strip-extras --no-annotate backend/requirements.txt --output-file backend/requirements.lock
+```
+
+Use `--upgrade-package <name>` to refresh an existing pin when its allowed
+range has not changed. Commit both files when changing requirements.
+
+**Local web build:** Use Node.js 22 (the version used by CI and the Docker web stage):
+
+```bash
+(cd web && npm ci && npm run build)
 ```
 
 **Local client-tauri and E2E:** Install [Rust](https://rustup.rs/) and Node.js, then build the Tauri client and run E2E (see [E2E README](tests/e2e/README.md)):

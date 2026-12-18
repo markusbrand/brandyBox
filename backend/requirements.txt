@@ -1,9 +1,10 @@
-# Brandy Box backend - Raspberry Pi Docker service
+# Brandy Box backend - direct requirements; install requirements.lock instead.
 fastapi>=0.139.0
 uvicorn[standard]>=0.50.0
 python-jose[cryptography]>=3.5.0
-passlib[bcrypt]>=1.7.4
-bcrypt>=4.3.0,<5.0
+# Passlib 1.9.6 supports bcrypt 5; see the stored-hash compatibility tests.
+passlib[bcrypt]>=1.9.6
+bcrypt>=5.1.0
 python-multipart>=0.0.32
 aiofiles>=23.2.1
 aiosqlite>=0.22.1

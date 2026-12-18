@@ -251,7 +251,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
 
   return (
     <Box sx={{ p: 2, maxWidth: 560, mx: "auto" }}>
-      <Typography variant="h6" fontWeight={700} sx={{ mb: 2 }}>
+      <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
         Settings
       </Typography>
 
@@ -351,7 +351,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
                   {formatBytes(storage.server_disk_used_bytes)} used of {formatBytes(storage.server_disk_total_bytes)} total
                 </Typography>
                 {storage.server_disk_path && (
-                  <Typography variant="caption" display="block" color="text.disabled">
+                  <Typography variant="caption" color="text.disabled" sx={{ display: "block" }}>
                     path: {storage.server_disk_path}
                   </Typography>
                 )}
@@ -366,7 +366,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
             </Button>
           </Box>
           {appVersion != null && (
-            <Typography variant="caption" color="text.disabled" display="block" sx={{ mt: 1.5 }}>
+            <Typography variant="caption" color="text.disabled" sx={{ display: "block", mt: 1.5 }}>
               Client version {appVersion}
             </Typography>
           )}
@@ -427,7 +427,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
               />
             </Box>
           )}
-          <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
             Current: {baseUrl}
           </Typography>
         </CardContent>

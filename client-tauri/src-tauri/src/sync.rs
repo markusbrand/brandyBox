@@ -98,7 +98,13 @@ fn compute_file_hash(path: &Path) -> Option<String> {
         }
         hasher.update(&buffer[..n]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    use std::fmt::Write as _;
+    for byte in digest.iter() {
+        write!(&mut hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    Some(hex)
 }
 
 fn load_sync_state() -> SyncStateFile {
@@ -763,6 +769,18 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn file_hash_keeps_sha256_lowercase_hex_format() {
+        let path = std::env::temp_dir().join(format!("brandybox-hash-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"abc").unwrap();
+        let hash = compute_file_hash(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            hash.as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+    }
 
     /// Scenario: user had file (in last_synced), deletes it locally; sync must delete from server, not re-download.
     #[test]

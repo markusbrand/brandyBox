@@ -16,7 +16,13 @@ fn compute_sha256(path: &Path) -> String {
         }
         hasher.update(&buffer[..n]);
     }
-    format!("{:x}", hasher.finalize())
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    use std::fmt::Write as _;
+    for byte in digest.iter() {
+        write!(&mut hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
 }
 
 fn get_admin_client(cloudflare_url: &str) -> ApiClient {
