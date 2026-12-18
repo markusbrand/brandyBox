@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,15 +17,23 @@ from app.telemetry.models import ClientConnection, DiagnosticEvent, ServerEvent,
 log = logging.getLogger(__name__)
 
 
+def _as_utc(value: datetime) -> datetime:
+    # SQLite drops offsets when storing datetimes, so convert before binding.
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
 async def prune_telemetry_records(session: AsyncSession, retention_days: Optional[int] = None) -> None:
     """Prune ServerEvent, DiagnosticEvent, and SyncSummary records older than retention threshold."""
     settings = get_settings()
     days = retention_days if retention_days is not None else settings.server_events_retention_days
     if days and days > 0:
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        await session.execute(delete(ServerEvent).where(ServerEvent.created_at < cutoff))
-        await session.execute(delete(DiagnosticEvent).where(DiagnosticEvent.created_at < cutoff))
-        await session.execute(delete(SyncSummary).where(SyncSummary.started_at < cutoff))
+        # Compare timestamps in SQL, not against potentially naive values in the identity map.
+        for column in (ServerEvent.created_at, DiagnosticEvent.created_at, SyncSummary.started_at):
+            await session.execute(
+                delete(column.class_).where(column < cutoff),
+                execution_options={"synchronize_session": "fetch"},
+            )
 
 
 async def log_server_event(
@@ -39,6 +47,7 @@ async def log_server_event(
 ) -> None:
     """Append a server event and occasionally prune old rows."""
     row = ServerEvent(
+        created_at=datetime.now(timezone.utc),
         level=level[:16],
         category=category[:64],
         message=message,
@@ -68,13 +77,12 @@ async def upsert_client_ping(
     ct = client_type[:32]
     cv = client_version[:64]
     bv = backend_version[:32]
-
     stmt = insert(ClientConnection).values(
         user_email=user_email,
         client_type=ct,
         client_version=cv,
         last_seen_at=now,
-        last_sync_at=last_sync_at,
+        last_sync_at=_as_utc(last_sync_at) if last_sync_at is not None else None,
         last_sync_ok=last_sync_ok,
         backend_version_at_ping=bv,
     )
@@ -84,8 +92,8 @@ async def upsert_client_ping(
         set_=dict(
             client_version=stmt.excluded.client_version,
             last_seen_at=stmt.excluded.last_seen_at,
-            last_sync_at=stmt.excluded.last_sync_at,
-            last_sync_ok=stmt.excluded.last_sync_ok,
+            last_sync_at=func.coalesce(stmt.excluded.last_sync_at, ClientConnection.last_sync_at),
+            last_sync_ok=func.coalesce(stmt.excluded.last_sync_ok, ClientConnection.last_sync_ok),
             backend_version_at_ping=stmt.excluded.backend_version_at_ping,
         )
     )
@@ -126,7 +134,7 @@ async def ingest_telemetry_batch(
     for evt in events:
         row = DiagnosticEvent(
             trace_id=evt.trace_id,
-            created_at=evt.created_at or now,
+            created_at=_as_utc(evt.created_at or now),
             user_email=user_email,
             client_type=evt.client_type[:32] if evt.client_type else "",
             device_name=evt.device_name[:128] if evt.device_name else "",
@@ -145,8 +153,8 @@ async def ingest_telemetry_batch(
             client_type=sm.client_type[:32] if sm.client_type else "",
             client_version=sm.client_version[:64] if sm.client_version else "",
             device_name=sm.device_name[:128] if sm.device_name else "",
-            started_at=sm.started_at,
-            completed_at=sm.completed_at or now,
+            started_at=_as_utc(sm.started_at),
+            completed_at=_as_utc(sm.completed_at or now),
             duration_ms=sm.duration_ms,
             status=sm.status[:16] if sm.status else "ok",
             files_scanned=sm.files_scanned,

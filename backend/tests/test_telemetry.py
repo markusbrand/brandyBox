@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from app.telemetry.models import DiagnosticEvent, SyncSummary
-from app.telemetry.service import prune_telemetry_records
+from app.telemetry.models import DiagnosticEvent, ServerEvent, SyncSummary
+from app.telemetry.service import log_server_event, prune_telemetry_records
 from app.users.models import UserCreate
 from app.users.service import create_user
 
@@ -147,10 +147,12 @@ def test_telemetry_api_routes(client):
     # 2. Ingest telemetry within the configured retention window.
     completed_at = datetime.now(timezone.utc)
     started_at = completed_at - timedelta(minutes=1)
+    offset = timezone(timedelta(hours=5, minutes=30))
     payload = {
         "events": [
             {
                 "trace_id": "sync-api-test-01",
+                "created_at": completed_at.astimezone(offset).isoformat(),
                 "client_type": "desktop-macos",
                 "device_name": "TestMac",
                 "level": "ERROR",
@@ -166,8 +168,8 @@ def test_telemetry_api_routes(client):
                 "client_type": "desktop-macos",
                 "client_version": "1.3.2",
                 "device_name": "TestMac",
-                "started_at": started_at.isoformat(),
-                "completed_at": completed_at.isoformat(),
+                "started_at": started_at.astimezone(offset).isoformat(),
+                "completed_at": completed_at.replace(tzinfo=None).isoformat(),
                 "duration_ms": 60000,
                 "status": "failed",
                 "files_scanned": 100,
@@ -191,6 +193,8 @@ def test_telemetry_api_routes(client):
     assert target_summary["status"] == "failed"
     assert target_summary["failure_count"] == 1
     assert target_summary["user_email"] == "test@example.com"
+    assert datetime.fromisoformat(target_summary["started_at"]).replace(tzinfo=timezone.utc) == started_at
+    assert datetime.fromisoformat(target_summary["completed_at"]).replace(tzinfo=timezone.utc) == completed_at
 
     # Filter summaries by status
     sum_res_filtered = client.get("/api/admin/telemetry/summaries?status=failed", headers=headers)
@@ -205,10 +209,35 @@ def test_telemetry_api_routes(client):
     target_evt = next(e for e in events if e["trace_id"] == "sync-api-test-01")
     assert target_evt["error_code"] == "CLOUDFLARE_524"
     assert target_evt["level"] == "ERROR"
+    assert datetime.fromisoformat(target_evt["created_at"]).replace(tzinfo=timezone.utc) == completed_at
 
     # Filter events by trace_id
     evt_res_filtered = client.get("/api/admin/telemetry/events?trace_id=sync-api-test-01", headers=headers)
     assert evt_res_filtered.status_code == 200
     assert len(evt_res_filtered.json()) >= 1
     assert evt_res_filtered.json()[0]["trace_id"] == "sync-api-test-01"
+
+
+@pytest.mark.asyncio
+async def test_log_server_event_prunes_loaded_naive_timestamp(session_factory):
+    async with session_factory() as session:
+        session.add(ServerEvent(
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=40),
+            level="WARNING", category="test", message="Old event",
+        ))
+        await session.commit()
+
+    async with session_factory() as session:
+        old_event = (await session.scalars(select(ServerEvent))).one()
+        assert old_event.created_at.tzinfo is None  # SQLite returns naive values.
+        await log_server_event(session, level="INFO", category="test", message="New event")
+        assert (await session.scalars(select(ServerEvent.message))).all() == ["New event"]
+
+
+def test_doctor_timeline_sorts_naive_utc_and_offset_timestamps():
+    from app.cli.doctor import _normalize_timeline_ts
+
+    naive = datetime(2026, 11, 2, 10)
+    earlier = datetime(2026, 11, 2, 11, tzinfo=timezone(timedelta(hours=2)))
+    assert sorted([naive, earlier], key=_normalize_timeline_ts) == [earlier, naive]
 
