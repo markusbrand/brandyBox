@@ -6,7 +6,7 @@ Accepted — reflects **as-built** behaviour of Brandy Box (Tauri + FastAPI) as 
 
 ## Context
 
-Brandy Box synchronizes a **local folder** with **per-user storage** on a self-hosted server. Comparable products use metadata servers, chunking, and explicit conflict branches; this stack uses **whole-file** transfers and **content hashes** for skip-on-unchanged downloads.
+Brandy Box synchronizes a **local folder** with **per-user storage** on a self-hosted server. Comparable products use metadata servers, chunking, and explicit conflict branches; this stack synchronizes whole files, using **chunked uploads** for large files and **content hashes** to skip unchanged downloads.
 
 ## Decision
 
@@ -19,16 +19,17 @@ Brandy Box synchronizes a **local folder** with **per-user storage** on a self-h
 3. **Trust boundaries**  
    - **Desktop shell (Tauri):** Rust commands and OS integrations (folder, tray, keyring) are **not** exposed to arbitrary web content; only the **bundled** frontend calls `invoke`. Capabilities follow Tauri v2 **deny-by-default** with explicit allowlists (`src-tauri/capabilities/`).  
    - **API:** JWT identifies the user; all file paths are resolved **under** `storage_base_path/<email>/` with **traversal rejected** (`resolve_user_path`).  
-   - **Optional upload cap:** `BRANDYBOX_MAX_SINGLE_UPLOAD_BYTES` may be set to fail fast below reverse-proxy limits (e.g. Cloudflare body size).
+   - **Optional direct upload cap:** `BRANDYBOX_MAX_SINGLE_UPLOAD_BYTES` may be set to fail fast for direct upload requests below reverse-proxy limits (e.g. Cloudflare body size).
 
-4. **Resumable / chunked uploads**  
-   **Out of scope** for the current contract; large uploads depend on **proxy timeouts**, **uvicorn**, and optional **`max_single_upload_bytes`**. A future ADR may introduce chunked or resumable APIs.
+4. **Chunked uploads, not persistent resume**
+
+   Web and desktop clients can initialize a large upload, send it in separate requests, and finalize it on the server. Finalization checks that all numbered chunks are present before assembling the file. Each request remains subject to proxy limits and timeouts. Resuming an interrupted transfer across client restarts is not part of the current contract.
 
 ## Consequences
 
 - Documentation and UX must **not** promise automatic merge or conflict branches.
 - **Vader** / QA: regression tests should cover **path traversal**, **cross-user isolation**, and **413** when the upload cap is configured.
-- **Luke:** Any future multi-part upload must preserve **authz** and **quota** semantics established here.
+- Direct and chunked upload paths must preserve the same authorization and storage quota boundaries.
 
 ## References
 

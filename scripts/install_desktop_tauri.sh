@@ -92,7 +92,7 @@ fi
 if [ -z "$EXEC_PATH" ]; then
   echo "No built Tauri app found. Build first:"
   echo "  cd $REPO_ROOT/client-tauri"
-  echo "  npm install"
+  echo "  npm ci"
   echo "  npm run tauri:build"
   echo ""
   echo "Note: AppImage may fail on some systems; the .deb is used as fallback on Arch/Garuda."

@@ -1,0 +1,44 @@
+# Dependency dispositions — 2026-12-18 inventory
+
+[Row-level reconciliation](dependency-dispositions.tsv) compares the [dated inventory](dependency-inventory.tsv) (baseline `0c64e44e9222b9a5493a716c81d60828ab0073b6`) with the current worktree. It covers each of the **859 baseline/upstream differences**: 441 Cargo, 154 desktop npm, 137 web npm, 107 secondary web pnpm, 18 workflow refs and 2 backend Python. Nine advisory rows without a version difference and the removal of `fs2` are included separately (**869 data rows** total). The upstream comparison and advisory observations retain the inventory date; the Cargo constraint check reads published parent metadata from the local sparse-index cache, not a fresh version or advisory scan.
+
+## Outcomes for the 859 differences
+
+| Outcome | Rows |
+| --- | ---: |
+| Package advanced to the dated upstream version | 397 |
+| Package lock advanced but still trails dated upstream | 37 |
+| Same version retained | 120 |
+| Backend pin retained only for an older Python target | 1 |
+| Registry package no longer in the authoritative graph | 74 |
+| Target-specific npm pin pruned with the old graph | 102 |
+| Old parallel pin pruned; another version remains | 3 |
+| Secondary pnpm resolution removed | 107 |
+| Action ref updated to the dated release tag | 16 |
+| Rust channel selector retained; release tag not comparable | 2 |
+
+`inventory line` identifies the original TSV line (header is line 1). `current pins on surface` lists all current versions of that name in that graph, not necessarily replacements for the dated pin. npm evidence uses lock slots and declared dependency edges. For Cargo, the lock identifies the child pin and exact parent version; the cached index identifies the parent's requirement by package name (including renamed dependencies), dependency kind and target condition. Transitive dev declarations are not evidence of selected edges. A constraint is recorded only when the requirement matches the selected pin and rejects the dated candidate. These are graph observations, not proof that every listed package is installed on every target. `none` in `remaining gap` means there is no version gap for that dated row, not that advisories or release validation are clear.
+
+- **Evidence-backed deferrals:** Python 3.11 selects `deprecated` 1.3.1; the same universal lock already selects 3.0.1 for Python ≥3.12. Moving the deployed pin requires raising and revalidating the Python target. Rust `keyring` stays at 3.6.3 because 4.2 removes the platform-backend features used by the manifest; prove that existing credentials remain readable on Linux, Windows and macOS before switching. `python-jose` and `ecdsa` have dated advisory hits and no newer stable release in the snapshot; review a maintained JWT path and validate existing tokens and configuration before switching.
+- **Current range excludes the dated version (70 npm rows):** The recorded installed parent range accepts the interim pin but excludes the dated upstream version. For example, desktop `cross-spawn` advanced from 7.0.6 to 7.1.2 under `cross-env`'s `^7.0.6`; web `react-router` advanced to 7.18.8, the exact version required by `react-router-dom` 7.18.8. Revisit the parent or range as a compatible group. This is not evidence that a coordinated upgrade is impossible, or that the interim pin is the newest allowed by the range.
+- **Current Cargo parent excludes the dated version (85 rows):** These constraints apply to specific locked branches, not every pin of that package. For example, `reqwest` 0.13.5 accepts `tower-http` 0.6.11 under `^0.6.8` but excludes 0.7.1, and `cfg-expr` 0.20.11 requires `target-lexicon` `=0.13.5`, excluding 0.13.6. `keyring` 3.6.3 selects `security-framework` `^2` on iOS and `^3` on macOS, so the iOS edge still excludes 3.7.0 even though that version is already in the lock. Revisit the constraining parents as compatible groups and validate the affected targets; these findings do not rule out a coordinated upgrade or a newer interim pin within the current range.
+- **Final npm lock updates (12 dated rows):** Both [desktop](../../../client-tauri/package-lock.json) and [web](../../../web/package-lock.json) locks select the dated versions of `@jridgewell/resolve-uri`, `@jridgewell/sourcemap-codec`, `csstype`, `hasown`, `is-core-module` and `resolve`. See [verification](verification.md) for frontend test evidence; lock reconciliation does not verify native bundles.
+- **Windows verification deferral (1 dated Cargo row):** Keep `unicode-segmentation` at the baseline pin, 1.12.0. The Windows-only edge from `tao` 0.38.0 uses `^1.11`, which admits both 1.12.0 and the dated candidate 1.14.0. This is a validation gap, not an incompatible range: no Windows runner was available locally, and a targeted candidate update must pass Windows packaging and tests before changing the pin.
+- **Target conditioning and pruning:** A Windows Tauri CLI binding can advance in the npm lock without having been exercised on Windows. The removed esbuild/Rollup platform pins are absent from both current npm graphs after moving to Vite 8/Rolldown; their absence is not evidence of dropped OS support. The secondary `web/pnpm-lock.yaml` was deleted; its dated rows are marked as removal of a resolution, not removal of those packages from the authoritative web npm graph.
+- **Advisories:** The TSV preserves the dated OSV IDs against their baseline versions. Seven Rust advisory rows with no newer dated version no longer occur in the current Cargo lock. An advancement or a pruned entry is not a fresh advisory clearance; the reported clean desktop npm audit does not cover the web, Cargo, Python, images or workflow refs.
+
+## Build and release inputs
+
+| Input | Current disposition and evidence |
+| --- | --- |
+| Web build | [`backend/Dockerfile`](../../../backend/Dockerfile) keeps `node:22-bookworm`; [`test.yml`](../../../.github/workflows/test.yml) selects Node `22.x`. Both use `npm ci` with `web/package-lock.json`. The change record reports the matching Node 22.24.0 builds; the image tag remains floating. |
+| Backend runtime and tests | Docker retains `python:3.11-slim` and CI retains Python 3.11 to preserve the supported deployment line. Both install `backend/requirements.lock`. The E2E job adds unpinned `keyring` and `keyrings.alt` on top of that lock; there is no authoritative current exact version for that extra graph in this worktree. |
+| Desktop and Actions | [`build-client-release.yml`](../../../.github/workflows/build-client-release.yml) and CI retain floating Node LTS and `dtolnay/rust-toolchain@stable`; the latter is not an outdated Rust pin relative to the action's `v1` tag. The workflows use the desktop npm lock; CI runs `cargo test --locked`. The 16 updated baseline action refs are pinned to dated release tags, not commit SHAs. Linux workflows install Ayatana appindicator packages, and the Linux release workflow explicitly installs `file` for AppImage packaging. A tagless manual dispatch is configured to save bundle artifacts via `actions/upload-artifact@v7.0.2` without publishing a release. See [verification](verification.md) for recorded checks; hosted artifact handoff and release packaging remain unverified. |
+
+## Review, verification and rollback
+
+See the [ranked application review](application-review.md) for accepted changes and follow-ups, the [baseline](baseline.md) for pre-refresh checks, and [verification](verification.md) for the recorded test evidence. The latter records backend pytest, clean frontend builds, local locked Cargo tests and a Linux release binary, an amd64 image rebuild, and an emulated arm64 runtime check. It also records two-way Linux sync using a baseline-commit build (not a published installer), plus a disposable SQLite/storage upgrade and backend rollback that preserved a prior hash, refresh token and data and exercised chunk finalization across upgrade. These checks are prior evidence, not reruns for this reconciliation.
+
+**Unverified:** full arm64 release-image build and native Pi smoke; Linux installer, Windows and both macOS bundles; native keyring, tray hide/quit, autostart, notifications and folder handling where supported; persisted desktop settings, credentials and sync state after upgrade/rollback; mixed-version sync with a published installer; configured OAuth E2E; integrated diagnostics and mixed-version coverage beyond the recorded scenarios; and hosted Actions build/artifact handoff. No publishing is attested.
+
+Keep the previous backend image and installers available. Before rollout, back up SQLite and storage and complete the remaining release and desktop state checks on disposable copies. If rolling back, redeploy the previous image or installer without resetting user data; restore from backup only if data recovery is needed. See the [design's migration plan](design.md#migration-plan) and the rehearsal limits in [verification](verification.md).

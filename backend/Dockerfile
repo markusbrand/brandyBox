@@ -3,8 +3,8 @@
 
 FROM node:22-bookworm AS webbuild
 WORKDIR /web
-COPY web/package.json ./
-RUN npm install
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
 COPY web/ ./
 RUN npm run build
 
@@ -12,8 +12,8 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY backend/requirements.lock .
+RUN pip install --no-cache-dir -r requirements.lock
 
 COPY backend/app/ ./app/
 RUN printf '#!/bin/sh\nexec python -m app.cli.doctor "$@"\n' > /usr/local/bin/brandybox-doctor && chmod +x /usr/local/bin/brandybox-doctor

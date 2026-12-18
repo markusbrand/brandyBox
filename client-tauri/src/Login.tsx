@@ -50,7 +50,7 @@ export default function Login({ onSuccess, onCancel }: LoginProps) {
     >
       <Card sx={{ maxWidth: 400, width: "100%" }} elevation={2}>
         <CardContent sx={{ p: 3 }}>
-          <Typography variant="h5" component="h1" gutterBottom fontWeight={700}>
+          <Typography variant="h5" component="h1" gutterBottom sx={{ fontWeight: 700 }}>
             Brandy Box
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>

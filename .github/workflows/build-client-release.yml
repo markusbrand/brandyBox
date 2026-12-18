@@ -29,17 +29,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # These are Tauri args: the final `--` forwards `--locked` to Cargo.
           - platform: macos-latest
-            args: --target aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles dmg -- --locked
             rust_target: aarch64-apple-darwin
           - platform: macos-latest
-            args: --target x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles dmg -- --locked
             rust_target: x86_64-apple-darwin
           - platform: ubuntu-22.04
-            args: --bundles deb,rpm,appimage
+            args: --bundles deb,rpm,appimage -- --locked
             rust_target: ''
           - platform: windows-latest
-            args: --bundles nsis
+            args: --bundles nsis -- --locked
             rust_target: ''
 
     runs-on: ${{ matrix.platform }}
@@ -49,7 +50,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
         with:
           # When build_ref is set (e.g. master), build from that ref and still upload to release_tag
           ref: ${{ github.event.inputs.build_ref || github.event.release.tag_name || github.event.inputs.release_tag || github.ref }}
@@ -58,10 +59,10 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 'lts/*'
           cache: 'npm'
@@ -73,7 +74,7 @@ jobs:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@v2.9.3
         with:
           workspaces: 'client-tauri/src-tauri -> target'
 
@@ -93,8 +94,8 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04' && (github.event.release.tag_name || github.event.inputs.release_tag)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
         run: |
-          TAG="${{ github.event.release.tag_name || github.event.inputs.release_tag }}"
           BUNDLE="client-tauri/src-tauri/target/release/bundle"
           echo "Uploading Linux artifacts from $BUNDLE to release $TAG"
           set -e
@@ -116,8 +117,8 @@ jobs:
         if: matrix.platform == 'macos-latest' && (github.event.release.tag_name || github.event.inputs.release_tag)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
         run: |
-          TAG="${{ github.event.release.tag_name || github.event.inputs.release_tag }}"
           BUNDLE="client-tauri/src-tauri/target/${{ matrix.rust_target }}/release/bundle"
           echo "Uploading from $BUNDLE to release $TAG"
           # Paths may contain spaces (e.g. "Brandy Box.dmg"); quote when passing to gh
@@ -128,10 +129,15 @@ jobs:
             gh release upload "$TAG" "$f" --clobber
           done
 
-      # Windows only: use tauri-action for build and upload (Linux/macOS use custom steps above)
+      - name: Build Tauri (Windows, no release tag)
+        if: matrix.platform == 'windows-latest' && !(github.event.release.tag_name || github.event.inputs.release_tag)
+        working-directory: client-tauri
+        run: npm run tauri build -- ${{ matrix.args }}
+
+      # Windows only: use tauri-action for build and upload when a tag is supplied.
       - name: Build and upload to release
-        if: matrix.platform == 'windows-latest'
-        uses: tauri-apps/tauri-action@v0
+        if: matrix.platform == 'windows-latest' && (github.event.release.tag_name || github.event.inputs.release_tag)
+        uses: tauri-apps/tauri-action@action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -143,3 +149,17 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           retryAttempts: 2
+
+      - name: Save verification bundles without publishing a release
+        if: github.event_name == 'workflow_dispatch' && !github.event.inputs.release_tag
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.rust_target || 'native' }}
+          if-no-files-found: error
+          path: |
+            client-tauri/src-tauri/target/**/bundle/**/*.deb
+            client-tauri/src-tauri/target/**/bundle/**/*.rpm
+            client-tauri/src-tauri/target/**/bundle/**/*.AppImage
+            client-tauri/src-tauri/target/**/bundle/**/*.dmg
+            client-tauri/src-tauri/target/**/bundle/**/*.app.tar.gz
+            client-tauri/src-tauri/target/**/bundle/**/*.exe

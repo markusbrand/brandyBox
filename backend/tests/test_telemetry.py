@@ -144,7 +144,9 @@ def test_telemetry_api_routes(client):
     token = login_r.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 2. Ingest telemetry batch
+    # 2. Ingest telemetry within the configured retention window.
+    completed_at = datetime.now(timezone.utc)
+    started_at = completed_at - timedelta(minutes=1)
     payload = {
         "events": [
             {
@@ -164,8 +166,8 @@ def test_telemetry_api_routes(client):
                 "client_type": "desktop-macos",
                 "client_version": "1.3.2",
                 "device_name": "TestMac",
-                "started_at": "2026-09-16T21:00:00Z",
-                "completed_at": "2026-09-16T21:01:00Z",
+                "started_at": started_at.isoformat(),
+                "completed_at": completed_at.isoformat(),
                 "duration_ms": 60000,
                 "status": "failed",
                 "files_scanned": 100,

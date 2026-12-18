@@ -78,6 +78,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
   const [syncProgress, setSyncProgress] = useState<{ phase: string; current: number; total: number } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
 
   const loadSettings = async () => {
     try {
@@ -127,6 +128,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
     invoke<{ status: string; message?: string | null }>("get_sync_status")
       .then((s) => {
         if (s.status === "error" && s.message) setSyncError(s.message);
+        if (s.status === "warning" && s.message) setSyncWarning(s.message);
       })
       .catch(() => {});
   }, []);
@@ -138,11 +140,12 @@ export default function Settings({ email, onLogout }: SettingsProps) {
   useEffect(() => {
     const unlistenPromise = listen<{ status: string; message?: string | null }>("sync-status", (event) => {
       const { status, message } = event.payload;
-      if (status === "synced" || status === "error") {
+      if (status === "synced" || status === "error" || status === "warning") {
         setSyncing(false);
         setSyncProgress(null);
         if (status === "error" && message) setSyncError(message);
-        if (status === "synced") loadSettings();
+        if (status === "warning" && message) setSyncWarning(message);
+        if (status === "synced" || status === "warning") loadSettings();
       }
     });
     return () => {
@@ -228,10 +231,16 @@ export default function Settings({ email, onLogout }: SettingsProps) {
   const handleSyncNow = async () => {
     setSyncing(true);
     setSyncError(null);
+    setSyncWarning(null);
     setSyncProgress({ phase: "Starting…", current: 0, total: 0 });
     try {
-      await invoke<{ started?: boolean }>("run_sync");
-      // Sync runs in background; sync-status event will set syncing false and update error
+      const res = await invoke<{ started?: boolean; message?: string }>("run_sync");
+      if (res && res.started === false) {
+        setSyncing(false);
+        setSyncProgress(null);
+        if (res.message) setSyncWarning(res.message);
+      }
+      // Sync runs in background; sync-status event will set syncing false and update error/warning
     } catch (e) {
       setSyncing(false);
       setSyncProgress(null);
@@ -242,7 +251,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
 
   return (
     <Box sx={{ p: 2, maxWidth: 560, mx: "auto" }}>
-      <Typography variant="h6" fontWeight={700} sx={{ mb: 2 }}>
+      <Typography variant="h6" sx={{ fontWeight: 700, mb: 2 }}>
         Settings
       </Typography>
 
@@ -342,7 +351,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
                   {formatBytes(storage.server_disk_used_bytes)} used of {formatBytes(storage.server_disk_total_bytes)} total
                 </Typography>
                 {storage.server_disk_path && (
-                  <Typography variant="caption" display="block" color="text.disabled">
+                  <Typography variant="caption" color="text.disabled" sx={{ display: "block" }}>
                     path: {storage.server_disk_path}
                   </Typography>
                 )}
@@ -357,7 +366,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
             </Button>
           </Box>
           {appVersion != null && (
-            <Typography variant="caption" color="text.disabled" display="block" sx={{ mt: 1.5 }}>
+            <Typography variant="caption" color="text.disabled" sx={{ display: "block", mt: 1.5 }}>
               Client version {appVersion}
             </Typography>
           )}
@@ -418,7 +427,7 @@ export default function Settings({ email, onLogout }: SettingsProps) {
               />
             </Box>
           )}
-          <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
             Current: {baseUrl}
           </Typography>
         </CardContent>
@@ -458,6 +467,11 @@ export default function Settings({ email, onLogout }: SettingsProps) {
           {syncError && (
             <Alert severity="error" role="alert" onClose={() => setSyncError(null)} sx={{ mt: 1 }}>
               {syncError}
+            </Alert>
+          )}
+          {syncWarning && (
+            <Alert severity="warning" role="alert" onClose={() => setSyncWarning(null)} sx={{ mt: 1 }}>
+              {syncWarning}
             </Alert>
           )}
           {syncProgress && (

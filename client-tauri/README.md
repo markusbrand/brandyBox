@@ -13,16 +13,17 @@
 
 ## Voraussetzungen
 
-- **Node.js** (LTS, z. B. 20.x) und **npm**
+- **Node.js** (aktuelle LTS-Version wie in CI, getestet mit 26.x) und **npm**
 - **Rust** (stable): <https://rustup.rs/> – `rustup default stable`
-- Unter **Linux** ggf. zusätzliche Pakete (siehe [Tauri – Prerequisites](https://tauri.app/start/prerequisites/)), z. B.:
-  - Arch/Garuda: `sudo pacman -S webkit2gtk gtk3 libappindicator-gtk3`
+- Unter **Linux** zusätzliche Pakete installieren (siehe [Tauri – Prerequisites](https://v2.tauri.app/start/prerequisites/)), z. B.:
+  - Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`
+  - Arch/Garuda: `sudo pacman -S webkit2gtk gtk3 libayatana-appindicator`
 
 ## Entwicklung
 
 ```bash
 cd client-tauri
-npm install
+npm ci
 npm run tauri dev
 ```
 
@@ -32,7 +33,7 @@ Beim ersten Start erscheint ein Fenster (z. B. Login). Das Tray-Icon wird beim S
 
 ```bash
 cd client-tauri
-npm install
+npm ci
 npm run tauri:build
 ```
 

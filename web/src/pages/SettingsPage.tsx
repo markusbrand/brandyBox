@@ -83,6 +83,7 @@ export default function SettingsPage() {
   const [newLast, setNewLast] = useState("");
   const [isCreatingUser, setIsCreatingUser] = useState(false);
   const [isUploadingBackground, setIsUploadingBackground] = useState(false);
+  const [isSavingAppearance, setIsSavingAppearance] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,6 +138,7 @@ export default function SettingsPage() {
   }, [user?.is_admin, loadUsers]);
 
   const saveAppearance = async () => {
+    setIsSavingAppearance(true);
     try {
       const trimmed = bg.trim();
       let nextImage: string | null;
@@ -156,6 +158,8 @@ export default function SettingsPage() {
       setOpenAppear(false);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setIsSavingAppearance(false);
     }
   };
 
@@ -393,7 +397,7 @@ export default function SettingsPage() {
         <DialogTitle>Appearance</DialogTitle>
         <form onSubmit={(e) => { e.preventDefault(); void saveAppearance(); }}>
           <DialogContent dividers sx={{ overflowY: "auto", maxHeight: "70vh" }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }} flexWrap="wrap">
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 1, flexWrap: "wrap" }}>
               <Button
                 variant="outlined"
                 component="label"
@@ -415,7 +419,7 @@ export default function SettingsPage() {
                 </Button>
               ) : null}
             </Stack>
-            <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
               JPEG, PNG, GIF, or WebP — max 5 MB. The image is stored on the server under your account (not inside the
               preferences JSON).
             </Typography>
@@ -447,9 +451,16 @@ export default function SettingsPage() {
             />
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setOpenAppear(false)}>Cancel</Button>
-            <Button type="submit" variant="contained">
-              Save
+            <Button onClick={() => setOpenAppear(false)} disabled={isSavingAppearance}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={isSavingAppearance}
+              startIcon={isSavingAppearance ? <CircularProgress size={20} color="inherit" /> : null}
+            >
+              {isSavingAppearance ? "Saving..." : "Save"}
             </Button>
           </DialogActions>
         </form>
@@ -459,9 +470,9 @@ export default function SettingsPage() {
         anchor="right"
         open={diagOpen}
         onClose={() => setDiagOpen(false)}
-        PaperProps={{ sx: { width: { xs: "100%", sm: 650, md: 850 }, p: 3 } }}
+        slotProps={{ paper: { sx: { width: { xs: "100%", sm: 650, md: 850 }, p: 3 } } }}
       >
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+        <Stack direction="row" sx={{ justifyContent: "space-between", alignItems: "center", mb: 2 }}>
           <Typography variant="h6">System Diagnostics</Typography>
           <Button size="small" onClick={() => void loadDiag()}>
             Refresh
@@ -478,7 +489,7 @@ export default function SettingsPage() {
 
             {/* Active Connected Clients */}
             <Box>
-              <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+              <Typography variant="subtitle1" sx={{ fontWeight: "bold" }} gutterBottom>
                 Connected Clients
               </Typography>
               <Box sx={{ overflowX: "auto" }}>
@@ -525,7 +536,7 @@ export default function SettingsPage() {
 
             {/* Client Sync Matrix */}
             <Box>
-              <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+              <Typography variant="subtitle1" sx={{ fontWeight: "bold" }} gutterBottom>
                 Client Sync Matrix
               </Typography>
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
@@ -559,7 +570,7 @@ export default function SettingsPage() {
                         return (
                           <TableRow key={ss.id}>
                             <TableCell>
-                              <Typography variant="body2" fontWeight="bold">
+                              <Typography variant="body2" sx={{ fontWeight: "bold" }}>
                                 {ss.device_name}
                               </Typography>
                               <Typography variant="caption" color="text.secondary">
@@ -583,6 +594,7 @@ export default function SettingsPage() {
                             <TableCell align="center">
                               <Tooltip title="Copy LLM Context">
                                 <IconButton
+                                  aria-label="Copy LLM Context"
                                   size="small"
                                   color="primary"
                                   onClick={() => copySummaryLlmContext(ss)}
@@ -602,7 +614,7 @@ export default function SettingsPage() {
 
             {/* Diagnostic Error Events */}
             <Box>
-              <Typography variant="subtitle1" fontWeight="bold" gutterBottom>
+              <Typography variant="subtitle1" sx={{ fontWeight: "bold" }} gutterBottom>
                 Diagnostic Error Events
               </Typography>
               <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ mb: 1.5 }}>
@@ -686,7 +698,7 @@ export default function SettingsPage() {
                               Details
                             </Button>
                             <Tooltip title="Copy LLM Context">
-                              <IconButton size="small" onClick={() => copyEventLlmContext(ev)}>
+                              <IconButton aria-label="Copy LLM Context" size="small" onClick={() => copyEventLlmContext(ev)}>
                                 <ContentCopyIcon fontSize="small" />
                               </IconButton>
                             </Tooltip>
@@ -744,11 +756,11 @@ export default function SettingsPage() {
                 <Typography variant="caption" color="text.secondary">
                   Trace ID
                 </Typography>
-                <Typography variant="body2" fontFamily="monospace">
+                <Typography variant="body2" sx={{ fontFamily: "monospace" }}>
                   {selectedEvent.trace_id || "—"}
                 </Typography>
               </Box>
-              <Stack direction="row" spacing={2} flexWrap="wrap">
+              <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap" }}>
                 <Box>
                   <Typography variant="caption" color="text.secondary">
                     Device

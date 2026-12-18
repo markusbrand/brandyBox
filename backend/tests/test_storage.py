@@ -225,6 +225,20 @@ def test_make_directory_creates_new(monkeypatch, tmp_path) -> None:
     assert (user_dir / "vacations" / "2024").is_dir()
 
 
+def test_make_directory_canonicalizes_path(monkeypatch, tmp_path) -> None:
+    """make_directory returns canonical path even if given leading/trailing slashes."""
+    from app.files import storage
+    mock_settings = MagicMock()
+    mock_settings.storage_base_path = tmp_path
+    monkeypatch.setattr(storage, "get_settings", lambda: mock_settings)
+    user_dir = tmp_path / "u@x.co"
+    user_dir.mkdir()
+    res = make_directory("u@x.co", "/vacations/2025/")
+    assert res == {"path": "vacations/2025", "created": True}
+    assert (user_dir / "vacations" / "2025").is_dir()
+
+
+
 def test_make_directory_idempotent(monkeypatch, tmp_path) -> None:
     """Creating an existing folder returns created=False (no error)."""
     from app.files import storage
@@ -260,3 +274,87 @@ def test_make_directory_rejects_traversal(monkeypatch, tmp_path) -> None:
     (tmp_path / "u@x.co").mkdir()
     with pytest.raises(ValueError):
         make_directory("u@x.co", "../escape")
+
+
+def test_user_base_path_with_plus_alias(monkeypatch):
+    """Email addresses with + (plus aliasing) are valid for user base path."""
+    from app.files import storage
+    mock_settings = MagicMock()
+    mock_settings.storage_base_path = Path("/mnt/shared_storage/brandyBox")
+    monkeypatch.setattr(storage, "get_settings", lambda: mock_settings)
+    base = user_base_path("user+tag@gmail.com")
+    assert base == Path("/mnt/shared_storage/brandyBox/user+tag@gmail.com")
+
+
+def test_resolve_user_path_rejects_uploads(monkeypatch):
+    """Direct access to internal .uploads directory is rejected."""
+    from app.files import storage
+    mock_settings = MagicMock()
+    mock_settings.storage_base_path = Path("/data/brandyBox")
+    monkeypatch.setattr(storage, "get_settings", lambda: mock_settings)
+    with pytest.raises(ValueError, match="internal upload directory"):
+        resolve_user_path("u@x.co", ".uploads/some_id/.path")
+    with pytest.raises(ValueError, match="internal upload directory"):
+        resolve_user_path("u@x.co", ".uploads")
+
+
+def test_list_files_recursive_excludes_uploads_and_temp_files(tmp_path):
+    """list_files_recursive must exclude .uploads directory and .bb_upload_ temp files."""
+    (tmp_path / "normal.txt").write_text("ok")
+    (tmp_path / ".bb_upload_tmp123").write_text("in progress")
+    (tmp_path / ".bb_assemble_tmp456").write_text("assembling")
+    uploads_dir = tmp_path / ".uploads" / "upload_id"
+    uploads_dir.mkdir(parents=True)
+    (uploads_dir / ".path").write_text("target.txt")
+    (uploads_dir / "chunk_000000").write_bytes(b"data")
+
+    res = list_files_recursive(tmp_path)
+    paths = [r["path"] for r in res]
+    assert paths == ["normal.txt"]
+
+
+def test_list_directories_recursive_excludes_uploads(tmp_path):
+    """list_directories_recursive must exclude .uploads directory."""
+    (tmp_path / "normal_dir").mkdir()
+    uploads_dir = tmp_path / ".uploads" / "upload_id"
+    uploads_dir.mkdir(parents=True)
+
+    res = list_directories_recursive(tmp_path)
+    paths = [r["path"] for r in res]
+    assert paths == ["normal_dir"]
+
+
+def test_resolve_user_path_rejects_brandybox(monkeypatch):
+    """Direct access to internal .brandybox directory is rejected."""
+    from app.files import storage
+    mock_settings = MagicMock()
+    mock_settings.storage_base_path = Path("/data/brandyBox")
+    monkeypatch.setattr(storage, "get_settings", lambda: mock_settings)
+    with pytest.raises(ValueError, match="internal directory"):
+        resolve_user_path("u@x.co", ".brandybox/content-bg.png")
+    with pytest.raises(ValueError, match="internal directory"):
+        resolve_user_path("u@x.co", ".brandybox")
+
+
+def test_list_files_recursive_excludes_brandybox(tmp_path):
+    """list_files_recursive must exclude .brandybox directory."""
+    (tmp_path / "normal.txt").write_text("ok")
+    bb_dir = tmp_path / ".brandybox"
+    bb_dir.mkdir(parents=True)
+    (bb_dir / "content-bg.png").write_bytes(b"image")
+
+    res = list_files_recursive(tmp_path)
+    paths = [r["path"] for r in res]
+    assert paths == ["normal.txt"]
+
+
+def test_list_directories_recursive_excludes_brandybox(tmp_path):
+    """list_directories_recursive must exclude .brandybox directory."""
+    (tmp_path / "normal_dir").mkdir()
+    bb_dir = tmp_path / ".brandybox"
+    bb_dir.mkdir(parents=True)
+
+    res = list_directories_recursive(tmp_path)
+    paths = [r["path"] for r in res]
+    assert paths == ["normal_dir"]
+

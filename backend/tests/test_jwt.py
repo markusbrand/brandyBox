@@ -57,6 +57,32 @@ def test_password_longer_than_72_bytes_truncated() -> None:
     assert verify_password(long_plain, hashed) is True  # same after truncation
 
 
+@pytest.mark.parametrize(
+    ("password", "truncated", "stored_hash"),
+    [
+        (
+            "a" * 100,
+            "a" * 72,
+            "$2b$12$hpaYeeoeq3o6w8ZbtP.3Oetv.5zObfqeaKhkuOQid3LY/4DTlr7y6",
+        ),
+        (
+            "a" * 71 + "é" + "Z" * 30,
+            "a" * 71,
+            "$2b$12$S1lqlfU0hu/MaGmicLdhZeOoyuRB/lQaUZuepmaYSnsrKSQcENhVS",
+        ),
+    ],
+)
+def test_verify_existing_bcrypt_hash(password: str, truncated: str, stored_hash: str) -> None:
+    """Hashes from bcrypt 4.3 remain usable, even across a UTF-8 byte boundary."""
+    assert verify_password(password, stored_hash)
+    assert not verify_password("b" + password[1:], stored_hash)
+    assert verify_password(truncated, hash_password(password))
+
+
+def test_verify_password_without_hash() -> None:
+    assert not verify_password("does not exist", None)
+
+
 def test_create_access_token_decode() -> None:
     """Access token encodes subject and type 'access'; decode returns payload."""
     token = create_access_token("user@example.com")

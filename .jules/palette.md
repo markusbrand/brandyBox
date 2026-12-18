@@ -23,3 +23,15 @@
 ## 2026-09-14 - Semantic interactive elements in AppLayout
 **Learning:** Using a `<Typography>` text element with an `onClick` handler as a pseudo-button is a severe accessibility anti-pattern. It lacks keyboard focusability, screen-reader role recognition (as a button), and standard interaction states (hover/focus rings). Replacing it with a semantic MUI `<Button>` inherently resolves these issues.
 **Action:** Always use semantic elements (like `<Button>`) for interactive actions, avoiding attaching `onClick` handlers to non-interactive elements like text or containers.
+
+## 2026-10-01 - Add aria-label to IconButtons in Tooltips
+**Learning:** IconButtons inside Tooltips still need explicit `aria-label`s for accessibility, as screen readers rely on this attribute to describe the button's action when it receives focus, independent of the tooltip's visual pop-up text.
+**Action:** Always ensure that `IconButton` components have descriptive `aria-label` attributes, even if they are wrapped in a `Tooltip`.
+
+## 2026-10-02 - Add loading state to Save Appearance button
+**Learning:** Adding a loading state to async forms is critical. The "Appearance" dialog lacked a loading state on its "Save" button, which could lead to confusion or double submissions if the API call is slow.
+**Action:** When creating or modifying dialogs that submit data to the backend, always add a `loading` (or similar) state that disables the primary action buttons and provides visual feedback (e.g., `CircularProgress` and updating button text) during execution.
+
+## 2023-10-09 - Embed Primary and Secondary Actions in Empty States
+**Learning:** Embedding primary and secondary actions (e.g., Upload, New Folder) directly into empty states ("No files in your account yet." or "This folder is empty.") significantly reduces cognitive load and intuitively guides users on their next steps, as opposed to forcing them to find buttons elsewhere on the page.
+**Action:** When creating empty states for lists or containers, always embed primary and secondary actions directly into the empty state component to seamlessly guide the user's next steps.

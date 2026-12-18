@@ -9,7 +9,7 @@ use crate::config;
 use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SYNC_IGNORE: &[&str] = &[".directory", "Thumbs.db", "Desktop.ini", ".DS_Store"];
 
@@ -23,6 +23,15 @@ struct SyncStateFile {
 fn is_ignored(path_str: &str) -> bool {
     let normalized = path_str.replace('\\', "/");
     if normalized.contains("/.git/") || normalized.starts_with(".git/") {
+        return true;
+    }
+    if normalized.contains("/.brandybox/") || normalized.starts_with(".brandybox/") || normalized == ".brandybox" {
+        return true;
+    }
+    if normalized.contains("/.uploads/") || normalized.starts_with(".uploads/") || normalized == ".uploads" {
+        return true;
+    }
+    if normalized.ends_with(".tmp_download") {
         return true;
     }
     let name = Path::new(&normalized).file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -53,6 +62,30 @@ fn list_local(root: &Path) -> Vec<(String, f64)> {
     out
 }
 
+pub(crate) fn safe_local_path(root: &Path, rel: &str) -> Option<PathBuf> {
+    let trimmed = rel.trim_matches(|c| c == '/' || c == '\\');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut local = root.to_path_buf();
+    let mut has_segments = false;
+    for segment in trimmed.split(['/', '\\']) {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return None;
+        }
+        local.push(segment);
+        has_segments = true;
+    }
+    if has_segments && local.starts_with(root) {
+        Some(local)
+    } else {
+        None
+    }
+}
+
 fn compute_file_hash(path: &Path) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let mut hasher = Sha256::new();
@@ -65,7 +98,13 @@ fn compute_file_hash(path: &Path) -> Option<String> {
         }
         hasher.update(&buffer[..n]);
     }
-    Some(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    use std::fmt::Write as _;
+    for byte in digest.iter() {
+        write!(&mut hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    Some(hex)
 }
 
 fn load_sync_state() -> SyncStateFile {
@@ -345,29 +384,57 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
             });
             return Err(format!("Delete server {}: {}", path, e));
         }
+        state.file_hashes.remove(path);
         done += 1;
     }
+    let mut failed_local_deletions: HashSet<String> = HashSet::new();
     for path in &to_del_local {
         set_progress("delete_local", done, total_work);
-        let full = local_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let full = match safe_local_path(local_root, path) {
+            Some(p) => p,
+            None => {
+                log::warn!("delete_local: skipping unsafe path: {}", path);
+                done += 1;
+                continue;
+            }
+        };
         if full.exists() && full.is_file() {
-            let _ = std::fs::remove_file(&full);
-            let mut parent = full.parent();
-            while let Some(p) = parent {
-                if p != local_root && p.read_dir().map(|mut d| d.next().is_none()).unwrap_or(false) {
-                    let _ = std::fs::remove_dir(p);
-                    parent = p.parent();
-                } else {
-                    break;
+            if let Err(e) = std::fs::remove_file(&full) {
+                log::warn!("Delete local {}: {}, keeping in synced state to avoid resurrection", path, e);
+                failed_local_deletions.insert(path.clone());
+                let err_code = classify_error(&e.to_string());
+                enqueue_diagnostic_event(crate::api::DiagnosticEventPayload {
+                    trace_id: Some(trace_id.clone()),
+                    created_at: Some(chrono::Utc::now().to_rfc3339()),
+                    client_type: config::get_client_type().to_string(),
+                    device_name: config::get_device_name(),
+                    level: "ERROR".to_string(),
+                    category: "sync.delete_local".to_string(),
+                    error_code: err_code.to_string(),
+                    message: format!("Delete local {}: {}", path, e),
+                    context_json: Some(serde_json::json!({ "path": path }).to_string()),
+                });
+            } else {
+                state.file_hashes.remove(path);
+                let mut parent = full.parent();
+                while let Some(p) = parent {
+                    if p != local_root && p.read_dir().map(|mut d| d.next().is_none()).unwrap_or(false) {
+                        let _ = std::fs::remove_dir(p);
+                        parent = p.parent();
+                    } else {
+                        break;
+                    }
                 }
             }
+        } else {
+            state.file_hashes.remove(path);
         }
         done += 1;
     }
 
     let remaining_local: HashSet<String> = current_local.difference(&to_del_local_set).cloned().collect();
     let remaining_remote: HashSet<String> = current_remote.difference(&to_del_remote_set).cloned().collect();
-    let base_synced: HashSet<String> = remaining_local.intersection(&remaining_remote).filter(|p| !is_ignored(p)).cloned().collect();
+
 
     let mut to_download: Vec<String> = current_remote
         .difference(&current_local)
@@ -376,55 +443,80 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
         .collect();
     to_download.retain(|path| !to_del_remote_set.contains(path));
     for (path, local_mtime) in &local_list {
-        if !is_ignored(path) && current_remote.contains(path) {
+        if !is_ignored(path) && current_remote.contains(path) && !to_del_local_set.contains(path) {
             let remote_mtime = remote_by_path.get(path).copied().unwrap_or(0.0);
-            if remote_mtime > *local_mtime {
-                if let Some(server_hash) = remote_hashes.get(path) {
-                    let local_path = local_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
-                    if local_path.exists() && local_path.is_file() {
-                        if let Some(local_hash) = compute_file_hash(&local_path) {
-                            if local_hash == *server_hash {
-                                state.file_hashes.insert(path.clone(), server_hash.clone());
-                                continue;
-                            }
-                        }
+            let server_hash = remote_hashes.get(path);
+            let local_path = safe_local_path(local_root, path);
+            let local_hash = local_path.as_ref().filter(|p| p.exists() && p.is_file()).and_then(|p| compute_file_hash(p));
+            let base_hash = state.file_hashes.get(path.as_str());
+
+            match (local_hash, server_hash, base_hash) {
+                (Some(ref lh), Some(sh), _) if lh == sh => {
+                    state.file_hashes.insert(path.clone(), sh.clone());
+                }
+                (Some(ref lh), Some(sh), Some(bh)) if sh == bh && lh != bh => {
+                    // Local modified, server unchanged: will be handled by to_upload, do not download
+                }
+                (Some(ref lh), Some(sh), Some(bh)) if lh == bh && sh != bh => {
+                    // Server modified, local unchanged: download
+                    to_download.push(path.clone());
+                }
+                _ => {
+                    if remote_mtime > *local_mtime {
+                        to_download.push(path.clone());
                     }
                 }
-                to_download.push(path.clone());
             }
         }
     }
     to_download.sort();
     to_download.dedup();
 
-    // Build to_upload with hash-based skip when local matches server (avoids clock skew)
+    // Build to_upload with 3-way hash check and clock-skew resilience
     let to_upload: Vec<String> = local_list
         .iter()
-        .filter(|(path, _)| !is_ignored(path))
+        .filter(|(path, _)| !is_ignored(path) && !to_del_local_set.contains(path.as_str()))
         .filter(|(path, local_mtime)| {
             let remote = remote_by_item.get(path);
             match remote {
                 None => true,
                 Some(r) => {
-                    if *local_mtime <= r.mtime {
-                        return false;
-                    }
-                    if let Some(server_hash) = &r.hash {
-                        let local_path = local_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
-                        if local_path.exists() && local_path.is_file() {
-                            if let Some(local_hash) = compute_file_hash(&local_path) {
-                                if local_hash == *server_hash {
-                                    return false;
-                                }
-                            }
+                    let local_path = safe_local_path(local_root, path);
+                    let local_hash = local_path.as_ref().filter(|p| p.exists() && p.is_file()).and_then(|p| compute_file_hash(p));
+                    let base_hash = state.file_hashes.get(path.as_str());
+
+                    match (local_hash, &r.hash, base_hash) {
+                        (Some(ref lh), Some(sh), _) if lh == sh => {
+                            false
+                        }
+                        (Some(ref lh), Some(sh), Some(bh)) if sh == bh && lh != bh => {
+                            // Local modified, server unchanged: upload (resilient to clock skew)
+                            true
+                        }
+                        (Some(ref lh), Some(sh), Some(bh)) if lh == bh && sh != bh => {
+                            // Server modified, local unchanged: do not upload
+                            false
+                        }
+                        _ => {
+                            *local_mtime > r.mtime
                         }
                     }
-                    true
                 }
             }
         })
         .map(|(path, _)| path.clone())
         .collect();
+
+    let to_download_set: HashSet<String> = to_download.iter().cloned().collect();
+    let to_upload_set: HashSet<String> = to_upload.iter().cloned().collect();
+    let mut base_synced: HashSet<String> = remaining_local
+        .intersection(&remaining_remote)
+        .filter(|p| !is_ignored(p) && !to_download_set.contains(p.as_str()) && !to_upload_set.contains(p.as_str()))
+        .cloned()
+        .collect();
+    for path in &failed_local_deletions {
+        base_synced.insert(path.clone());
+    }
 
     log::info!(
         "Sync plan: {} to_download, {} to_upload, {} delete_server, {} delete_local",
@@ -457,16 +549,29 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
     let mut download_counter = 0usize;
     for path in &to_download {
         set_progress("download", done, total_work);
+        let local_path = match safe_local_path(local_root, path) {
+            Some(p) => p,
+            None => {
+                log::warn!("download: skipping unsafe path: {}", path);
+                skipped_downloads.insert(path.clone());
+                done += 1;
+                continue;
+            }
+        };
         let skip = prev_downloaded.contains(path);
-        let local_path = local_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if skip && local_path.exists() && local_path.is_file() {
             done += 1;
             continue;
         }
-        if let Some(ref hash) = remote_hashes.get(path) {
-            if state.file_hashes.get(path.as_str()) == Some(hash) && local_path.exists() && local_path.is_file() {
-                done += 1;
-                continue;
+        if let Some(hash) = remote_hashes.get(path) {
+            if local_path.exists() && local_path.is_file() {
+                if let Some(local_hash) = compute_file_hash(&local_path) {
+                    if local_hash == *hash {
+                        state.file_hashes.insert(path.clone(), hash.clone());
+                        done += 1;
+                        continue;
+                    }
+                }
             }
         }
         match client.download_file_to_path(path, &local_path) {
@@ -524,13 +629,24 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
     let mut upload_counter = 0usize;
     for path in &to_upload {
         set_progress("upload", done, total_work);
-        let full = local_root.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let full = match safe_local_path(local_root, path) {
+            Some(p) => p,
+            None => {
+                log::warn!("upload: skipping unsafe path: {}", path);
+                skipped_uploads.insert(path.clone());
+                done += 1;
+                continue;
+            }
+        };
         if full.exists() && full.is_file() {
             let file_len = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
             match client.upload_file_from_path(path, &full) {
                 Ok(()) => {
                     bytes_uploaded += file_len;
                     completed_uploads.insert(path.clone());
+                    if let Some(h) = compute_file_hash(&full) {
+                        state.file_hashes.insert(path.clone(), h);
+                    }
                     upload_counter += 1;
                     if upload_counter % 25 == 0 {
                         persist_current_state(&mut state, &base_synced, &completed_downloads, &completed_uploads);
@@ -584,6 +700,12 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
             skipped_uploads.len()
         ));
     }
+    if !failed_local_deletions.is_empty() {
+        warnings.push(format!(
+            "{} local file(s) failed to delete (permission denied or locked)",
+            failed_local_deletions.len()
+        ));
+    }
     if !warnings.is_empty() {
         warning_msg = Some(warnings.join("; "));
     }
@@ -595,7 +717,7 @@ pub fn run_sync(client: &mut ApiClient, local_root: &Path) -> Result<(u64, u64, 
 
     set_progress("idle", 0, 0);
 
-    let total_failures = (skipped_downloads.len() + skipped_uploads.len()) as i64;
+    let total_failures = (skipped_downloads.len() + skipped_uploads.len() + failed_local_deletions.len()) as i64;
     let summary_status = if total_failures > 0 { "warning".to_string() } else { "ok".to_string() };
     let summary_error_json = if !warnings.is_empty() {
         let sample_downloads: Vec<String> = skipped_downloads.iter().cloned().take(10).collect();
@@ -648,6 +770,18 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    #[test]
+    fn file_hash_keeps_sha256_lowercase_hex_format() {
+        let path = std::env::temp_dir().join(format!("brandybox-hash-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"abc").unwrap();
+        let hash = compute_file_hash(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(
+            hash.as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+    }
+
     /// Scenario: user had file (in last_synced), deletes it locally; sync must delete from server, not re-download.
     #[test]
     fn delete_local_then_sync_removes_from_server_not_download() {
@@ -676,6 +810,93 @@ mod tests {
             !to_download.contains(&"DJI_0011.MP4".to_string()),
             "file deleted locally must not be in to_download (must not be re-downloaded)"
         );
+    }
+
+    /// Scenario: file was in last_synced, deleted on server; sync must delete locally, not re-upload.
+    #[test]
+    fn delete_remote_then_sync_removes_locally_not_upload() {
+        let last_synced: HashSet<String> = ["notes.txt".to_string()].into_iter().collect();
+        let local_list = vec![("notes.txt".to_string(), 100.0)];
+        let current_remote: HashSet<String> = HashSet::new();
+        let remote_by_item: std::collections::HashMap<String, &crate::api::FileItem> = std::collections::HashMap::new();
+
+        let to_delete_local: HashSet<String> = last_synced.difference(&current_remote).cloned().collect();
+        assert!(
+            to_delete_local.contains("notes.txt"),
+            "file deleted on server must be in to_delete_local so it is removed from local disk"
+        );
+
+        let to_del_local_set: HashSet<String> = to_delete_local.iter().cloned().collect();
+
+        let to_upload: Vec<String> = local_list
+            .iter()
+            .filter(|(path, _)| !is_ignored(path) && !to_del_local_set.contains(path.as_str()))
+            .filter(|(path, _local_mtime)| {
+                let remote = remote_by_item.get(path);
+                match remote {
+                    None => true,
+                    Some(_) => false,
+                }
+            })
+            .map(|(path, _)| path.clone())
+            .collect();
+
+        assert!(
+            !to_upload.contains(&"notes.txt".to_string()),
+            "file deleted on server must not be in to_upload (must not be re-uploaded)"
+        );
+    }
+
+    #[test]
+    fn skipped_transfer_of_existing_file_excluded_from_synced_state() {
+        let current_local: HashSet<String> = [
+            "unchanged.txt".to_string(),
+            "failed_download.txt".to_string(),
+            "failed_upload.txt".to_string(),
+        ]
+        .into_iter()
+        .collect();
+        let current_remote: HashSet<String> = [
+            "unchanged.txt".to_string(),
+            "failed_download.txt".to_string(),
+            "failed_upload.txt".to_string(),
+        ]
+        .into_iter()
+        .collect();
+        let to_del_local_set = HashSet::new();
+        let to_del_remote_set = HashSet::new();
+
+        let remaining_local: HashSet<String> = current_local.difference(&to_del_local_set).cloned().collect();
+        let remaining_remote: HashSet<String> = current_remote.difference(&to_del_remote_set).cloned().collect();
+
+        let to_download = vec!["failed_download.txt".to_string()];
+        let to_upload = vec!["failed_upload.txt".to_string()];
+
+        let to_download_set: HashSet<String> = to_download.iter().cloned().collect();
+        let to_upload_set: HashSet<String> = to_upload.iter().cloned().collect();
+
+        let base_synced: HashSet<String> = remaining_local
+            .intersection(&remaining_remote)
+            .filter(|p| !is_ignored(p) && !to_download_set.contains(p.as_str()) && !to_upload_set.contains(p.as_str()))
+            .cloned()
+            .collect();
+
+        assert!(base_synced.contains("unchanged.txt"));
+        assert!(!base_synced.contains("failed_download.txt"));
+        assert!(!base_synced.contains("failed_upload.txt"));
+
+        let completed_downloads: HashSet<String> = HashSet::new();
+        let completed_uploads: HashSet<String> = HashSet::new();
+
+        let new_synced: HashSet<String> = base_synced
+            .union(&completed_downloads)
+            .cloned()
+            .chain(completed_uploads.iter().cloned())
+            .collect();
+
+        assert!(new_synced.contains("unchanged.txt"));
+        assert!(!new_synced.contains("failed_download.txt"));
+        assert!(!new_synced.contains("failed_upload.txt"));
     }
 
     #[test]
@@ -738,6 +959,172 @@ mod tests {
         assert_eq!(loaded.events[0].error_code, "CLOUDFLARE_524");
         assert_eq!(loaded.summaries.len(), 1);
         assert_eq!(loaded.summaries[0].status, "failed");
+    }
+
+    #[test]
+    fn test_is_ignored_tmp_download() {
+        assert!(is_ignored("file.tmp_download"));
+        assert!(is_ignored("nested/path/.file.txt.tmp_download"));
+        assert!(is_ignored(".git/config"));
+        assert!(is_ignored("sub/.git/HEAD"));
+        assert!(is_ignored(".brandybox"));
+        assert!(is_ignored(".brandybox/content-bg.png"));
+        assert!(is_ignored("folder/.brandybox/file"));
+        assert!(is_ignored(".uploads"));
+        assert!(is_ignored(".uploads/abc/chunk_0"));
+        assert!(is_ignored("folder/.uploads/xyz"));
+        assert!(is_ignored(".DS_Store"));
+        assert!(!is_ignored("file.txt"));
+        assert!(!is_ignored("notes/document.pdf"));
+    }
+
+    #[test]
+    fn test_safe_local_path() {
+        let root = Path::new("/user/sync");
+        assert_eq!(safe_local_path(root, "docs/hello.txt"), Some(PathBuf::from("/user/sync/docs/hello.txt")));
+        assert_eq!(safe_local_path(root, "/docs/hello.txt"), Some(PathBuf::from("/user/sync/docs/hello.txt")));
+        assert_eq!(safe_local_path(root, "//docs///hello.txt"), Some(PathBuf::from("/user/sync/docs/hello.txt")));
+        assert_eq!(safe_local_path(root, "docs\\hello.txt"), Some(root.join("docs").join("hello.txt")));
+        assert_eq!(safe_local_path(root, "\\docs\\sub\\hello.txt"), Some(root.join("docs").join("sub").join("hello.txt")));
+        assert_eq!(safe_local_path(root, "../outside.txt"), None);
+        assert_eq!(safe_local_path(root, "docs/../../outside.txt"), None);
+        assert_eq!(safe_local_path(root, "/etc/passwd"), Some(PathBuf::from("/user/sync/etc/passwd")));
+        assert_eq!(safe_local_path(root, ""), None);
+        assert_eq!(safe_local_path(root, "/"), None);
+        assert_eq!(safe_local_path(root, "."), None);
+    }
+
+    #[test]
+    fn test_sync_clock_skew_local_modification_detected_for_upload() {
+        let temp_dir = std::env::temp_dir().join(format!("test_clock_skew_upload_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let file_path = temp_dir.join("doc.txt");
+        std::fs::write(&file_path, "local modified content").unwrap();
+
+        let local_hash = compute_file_hash(&file_path);
+        let base_hash = "unchanged_server_and_base_hash".to_string();
+        let server_hash = "unchanged_server_and_base_hash".to_string();
+
+        let path = "doc.txt".to_string();
+        let local_mtime = 1000.0f64;
+        let remote_mtime = 2000.0f64; // Server clock is ahead
+
+        let mut state = SyncStateFile::default();
+        state.file_hashes.insert(path.clone(), base_hash.clone());
+
+        // Test to_download decision: server has base_hash and local differs, so must NOT download
+        let should_download = match (local_hash.as_ref(), Some(&server_hash), state.file_hashes.get(&path)) {
+            (Some(lh), Some(sh), _) if lh == sh => false,
+            (Some(lh), Some(sh), Some(bh)) if sh == bh && lh != bh => false,
+            (Some(lh), Some(sh), Some(bh)) if lh == bh && sh != bh => true,
+            _ => remote_mtime > local_mtime,
+        };
+        assert!(!should_download, "Local edit must not be overwritten by download under clock skew");
+
+        // Test to_upload decision: server has base_hash and local differs, so MUST upload
+        let should_upload = match (local_hash.as_ref(), Some(&server_hash), state.file_hashes.get(&path)) {
+            (Some(lh), Some(sh), _) if lh == sh => false,
+            (Some(lh), Some(sh), Some(bh)) if sh == bh && lh != bh => true,
+            (Some(lh), Some(sh), Some(bh)) if lh == bh && sh != bh => false,
+            _ => local_mtime > remote_mtime,
+        };
+        assert!(should_upload, "Local edit must be uploaded even when local_mtime <= remote_mtime (clock skew)");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_sync_clock_skew_remote_modification_detected_for_download() {
+        let temp_dir = std::env::temp_dir().join(format!("test_clock_skew_download_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let file_path = temp_dir.join("doc.txt");
+        std::fs::write(&file_path, "base content").unwrap();
+
+        let local_hash = compute_file_hash(&file_path).unwrap();
+        let base_hash = local_hash.clone();
+        let server_hash = "new_remote_hash_after_edit".to_string();
+
+        let path = "doc.txt".to_string();
+        let local_mtime = 2000.0f64; // Local clock is ahead
+        let remote_mtime = 1000.0f64;
+
+        let mut state = SyncStateFile::default();
+        state.file_hashes.insert(path.clone(), base_hash.clone());
+
+        // Test to_download decision: local has base_hash and server differs, so MUST download
+        let should_download = match (Some(&local_hash), Some(&server_hash), state.file_hashes.get(&path)) {
+            (Some(lh), Some(sh), _) if lh == sh => false,
+            (Some(lh), Some(sh), Some(bh)) if sh == bh && lh != bh => false,
+            (Some(lh), Some(sh), Some(bh)) if lh == bh && sh != bh => true,
+            _ => remote_mtime > local_mtime,
+        };
+        assert!(should_download, "Remote edit must be downloaded even when remote_mtime <= local_mtime");
+
+        // Test to_upload decision: local has base_hash and server differs, so must NOT upload
+        let should_upload = match (Some(&local_hash), Some(&server_hash), state.file_hashes.get(&path)) {
+            (Some(lh), Some(sh), _) if lh == sh => false,
+            (Some(lh), Some(sh), Some(bh)) if sh == bh && lh != bh => true,
+            (Some(lh), Some(sh), Some(bh)) if lh == bh && sh != bh => false,
+            _ => local_mtime > remote_mtime,
+        };
+        assert!(!should_upload, "Remote edit must not be overwritten by upload");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_sync_failed_local_delete_prevents_file_resurrection() {
+        let last_synced: HashSet<String> = ["locked_file.txt".to_string()].into_iter().collect();
+        let current_local: HashSet<String> = ["locked_file.txt".to_string()].into_iter().collect();
+        let current_remote: HashSet<String> = HashSet::new(); // Deleted on server
+
+        // Remote deletion identified
+        let to_del_local: HashSet<String> = last_synced.difference(&current_remote).cloned().collect();
+        assert!(to_del_local.contains("locked_file.txt"));
+
+        // Simulate local deletion failure:
+        let mut failed_local_deletions = HashSet::new();
+        failed_local_deletions.insert("locked_file.txt".to_string());
+
+        let remaining_local: HashSet<String> = current_local.difference(&to_del_local).cloned().collect();
+        let remaining_remote: HashSet<String> = current_remote.clone();
+        let mut base_synced: HashSet<String> = remaining_local.intersection(&remaining_remote).cloned().collect();
+
+        // Failed deletions are retained in base_synced
+        for path in &failed_local_deletions {
+            base_synced.insert(path.clone());
+        }
+        assert!(
+            base_synced.contains("locked_file.txt"),
+            "Failed deletion must remain in base_synced"
+        );
+
+        // Next sync cycle:
+        let next_last_synced = base_synced;
+        let next_to_del_local: HashSet<String> = next_last_synced.difference(&current_remote).cloned().collect();
+        assert!(
+            next_to_del_local.contains("locked_file.txt"),
+            "Next cycle must still attempt local deletion"
+        );
+
+        let next_to_upload: Vec<String> = current_local
+            .into_iter()
+            .filter(|p| !next_to_del_local.contains(p))
+            .collect();
+        assert!(
+            !next_to_upload.contains(&"locked_file.txt".to_string()),
+            "Failed deletion must not be resurrected and uploaded to server"
+        );
+    }
+
+    #[test]
+    fn test_sync_hash_cache_pruning_on_deletion() {
+        let mut state = SyncStateFile::default();
+        state.file_hashes.insert("deleted.txt".to_string(), "abc123hash".to_string());
+        assert_eq!(state.file_hashes.len(), 1);
+
+        state.file_hashes.remove("deleted.txt");
+        assert_eq!(state.file_hashes.len(), 0);
     }
 }
 

@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.jwt import create_access_token, create_refresh_token
@@ -76,7 +76,16 @@ async def google_oauth_start(
     )
     url = f"{GOOGLE_AUTH}?{q}"
     log.info("Google OAuth start redirect_uri=%s", redirect_uri)
-    return RedirectResponse(url=url, status_code=302)
+    response = RedirectResponse(url=url, status_code=302)
+    response.set_cookie(
+        "oauth_state",
+        value=state,
+        httponly=True,
+        samesite="lax",
+        secure=True,
+        max_age=900,
+    )
+    return response
 
 
 @router.get("/google/callback")
@@ -93,7 +102,9 @@ async def google_oauth_callback(
     base = _public_origin(settings, request)
 
     def red(path: str) -> RedirectResponse:
-        return RedirectResponse(url=f"{base}{path}", status_code=302)
+        response = RedirectResponse(url=f"{base}{path}", status_code=302)
+        response.delete_cookie("oauth_state", httponly=True, samesite="lax", secure=True)
+        return response
 
     if error:
         log.warning("Google OAuth error query=%s", error)
@@ -116,7 +127,23 @@ async def google_oauth_callback(
         await session.commit()
         return red("/login?error=oauth_invalid")
 
-    res = await session.execute(select(OAuthState).where(OAuthState.state == state))
+    cookie_state = request.cookies.get("oauth_state")
+    if not cookie_state or cookie_state != state:
+        log.warning("Google OAuth CSRF error: state mismatch")
+        await log_server_event(
+            session,
+            level="WARNING",
+            category="oauth",
+            message="Google OAuth callback CSRF state mismatch",
+        )
+        await session.commit()
+        return red("/login?error=oauth_invalid")
+
+    # ⚡ Bolt: Use direct DELETE with RETURNING to combine SELECT and DELETE.
+    # Impact: Reduces database roundtrips from 2 to 1 in the OAuth callback.
+    res = await session.execute(
+        delete(OAuthState).where(OAuthState.state == state).returning(OAuthState)
+    )
     row = res.scalar_one_or_none()
     if not row:
         log.warning("Google OAuth invalid state")
@@ -128,8 +155,6 @@ async def google_oauth_callback(
         )
         await session.commit()
         return red("/login?error=oauth_invalid")
-
-    await session.delete(row)
     await session.flush()
 
     redirect_uri = _google_redirect_uri(settings, request)
@@ -201,7 +226,11 @@ async def oauth_complete(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> TokenPair:
     """Redeem one-time exchange id for JWT pair (SPA)."""
-    res = await session.execute(select(OAuthExchange).where(OAuthExchange.id == body.exchange.strip()))
+    # ⚡ Bolt: Use direct DELETE with RETURNING to combine SELECT and DELETE.
+    # Impact: Reduces database roundtrips from 2 to 1 in the OAuth completion.
+    res = await session.execute(
+        delete(OAuthExchange).where(OAuthExchange.id == body.exchange.strip()).returning(OAuthExchange)
+    )
     row = res.scalar_one_or_none()
     if not row:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired exchange")
@@ -210,13 +239,12 @@ async def oauth_complete(
     if created.tzinfo is None:
         created = created.replace(tzinfo=timezone.utc)
     if datetime.now(timezone.utc) - created > timedelta(minutes=2):
-        await session.delete(row)
+        # Already deleted by the query, just commit
         await session.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Exchange expired")
 
     access = row.access_token
     refresh = row.refresh_token
-    await session.delete(row)
     await session.commit()
 
     settings = get_settings()

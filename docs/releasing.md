@@ -7,7 +7,7 @@ This page describes how to create a new GitHub release. Releases trigger:
 
 ## How the client build works
 
-The **Build Client for Release** workflow runs on **GitHub Actions**. Each platform (Windows, Linux, macOS Arm, macOS Intel) is built on GitHub’s own runner for that OS. **It does not matter whether you trigger the workflow from a Linux PC, Windows PC, or Mac**—all four jobs run on GitHub’s infrastructure. Trigger the workflow from the repo (e.g. Actions → Build Client for Release → Run workflow) and wait for all jobs to finish; the artifacts are then attached to the release.
+The **Build Client for Release** workflow runs four jobs on GitHub Actions: Windows, Linux, macOS Apple Silicon, and macOS Intel. The OS you trigger it from does not matter. Bundles are attached to a GitHub release when the workflow is triggered by a published release or manually run with a `release_tag`. For a build without release attachments, see Option C.
 
 Do not rely on building the client for all platforms on your local machine; use the GitHub workflow for releases.
 
@@ -60,7 +60,7 @@ Use this when you want to release the current state of `master` with a new versi
    - Click **Publish release**.
 
 4. **Wait for workflows**  
-   - **Build Client for Release** will build Windows/Linux/macOS zips and attach them to the release.  
+   - **Build Client for Release** will build Windows, Linux, and macOS bundles and attach them to the release.
    - **Publish Backend to GHCR** will build and push the backend image with tag `0.2.3`.
 
 ## Option B: Release an existing tag
@@ -70,12 +70,16 @@ If the tag (e.g. `v0.2.2`) already exists and you only need to (re-)publish the 
 1. Go to [Releases](https://github.com/markusbrand/brandyBox/releases).
 2. Either create a new release for that tag, or use **Actions** → **Build Client for Release** → **Run workflow** and enter the tag in `release_tag` to build and attach assets to an existing release.
 
-## Option C: Build client assets without a release (workflow_dispatch)
+## Option C: Verify release builds without publishing
 
-To only build the client artifacts (e.g. for testing):
+Use a verification branch containing the changes and workflow definitions you want to test. Select that branch in the **Run workflow** branch picker for both runs.
 
-1. **Actions** → **Build Client for Release** → **Run workflow**.
-2. Leave **release_tag** empty. Artifacts will be named with version `dev` and will not be attached to any release.
+1. **Desktop:** In **Actions** → **[Build Client for Release](../.github/workflows/build-client-release.yml)** → **Run workflow**, leave `release_tag` empty. Leave `build_ref` empty too so the workflow builds the selected branch. Confirm all four matrix jobs succeed and download their bundles from the workflow run’s **Artifacts** section. These are Actions workflow artifacts only; nothing is attached to a GitHub release.
+2. **Backend:** In **Actions** → **[Publish Backend to GHCR](../.github/workflows/publish-backend-image.yml)** → **Run workflow**, set `verify_only` to `true`. Confirm the build succeeds for both `linux/amd64` and `linux/arm64`. This skips GHCR login and push; the run does not provide a downloadable backend image.
+
+Normal publishing is unchanged: publishing a GitHub release triggers both workflows, and a manual desktop run with `release_tag` still attaches bundles to the specified release. The backend still publishes on matching pushes to `master` or `main` and on manual runs with the default `verify_only: false`.
+
+Build success does not verify OS integrations. Separately install and smoke-test the desktop bundles on the applicable native platforms: keyring credential storage and retrieval, tray hide and quit, autostart, notifications, and folder selection and opening where supported.
 
 ## Summary
 

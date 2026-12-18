@@ -13,16 +13,17 @@
 
 ## Prerequisites
 
-- **Node.js** (LTS, e.g. 20.x) and **npm**
+- **Node.js** (current LTS, tested with 26.x) and **npm**
 - **Rust** (stable): <https://rustup.rs/> – `rustup default stable`
-- On **Linux** possibly extra packages (see [Tauri – Prerequisites](https://tauri.app/start/prerequisites/)), e.g.:
-  - Arch/Garuda: `sudo pacman -S webkit2gtk gtk3 libappindicator-gtk3`
+- On **Linux**, install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your distribution, e.g.:
+  - Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf`
+  - Arch/Garuda: `sudo pacman -S webkit2gtk gtk3 libayatana-appindicator`
 
 ## Development
 
 ```bash
 cd client-tauri
-npm install
+npm ci
 npm run tauri dev
 ```
 
@@ -32,7 +33,7 @@ The app starts silently in the system tray. The tray icon is created on start; c
 
 ```bash
 cd client-tauri
-npm install
+npm ci
 npm run tauri:build
 ```
 
