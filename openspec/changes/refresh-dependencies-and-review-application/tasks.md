@@ -13,7 +13,7 @@
 - [x] 3.1 Standardize web CI and Docker on `npm ci`; remove `web/pnpm-lock.yaml` only after confirming no supported flow uses it. Align or explicitly document supported Node versions, update installation guidance, and verify both CI and the Docker web stage build from the same lockfile.
 - [x] 3.2 Upgrade React, React DOM, types, MUI, Vite/plugin, and TypeScript in both npm apps as compatible groups, plus web-specific packages. Verify with clean installs, both `npm run build` invocations, and smoke checks of browser login, file browsing, and desktop login/settings rendering.
 - [x] 3.3 Refresh Tauri CLI/API/core/plugins together, then other Rust crates in compatible groups. Verify `cargo test --locked`, the Linux desktop build, and the unchanged IPC/capability allowlist; document any OS or toolchain prerequisites.
-- [ ] 3.4 Review and update remaining supported container bases, toolchains, and CI/release actions. Verify the affected non-publishing jobs still build and hand off artifacts correctly; document any retained version and why.
+- [x] 3.4 Review and update remaining supported container bases, toolchains, and CI/release actions. Verify the affected non-publishing jobs still build and hand off artifacts correctly; document any retained version and why.
 
 ## 4. Application review and targeted simplifications
 
