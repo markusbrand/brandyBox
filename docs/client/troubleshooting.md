@@ -45,7 +45,7 @@ After that, the tray icon should appear when you start Brandy Box. If the tray s
    `./assets/installers/linux_install.sh --venv`
 4. Start **Brandy Box** from the application menu (the entry will now use `python -m brandybox.main` from the venv). The tray will show the correct icon and right-click menu.
 
-See also the main [README](https://github.com/markusbrand/brandyBox/blob/master/README.md) section “Install on Linux” and [Installers](https://github.com/markusbrand/brandyBox/blob/master/assets/installers/README_installers.md) (Option A — Venv).
+See also the main [README](https://github.com/markusbrand/brandyBox/blob/main/README.md) section “Install on Linux” and [Installers](https://github.com/markusbrand/brandyBox/blob/main/assets/installers/README_installers.md) (Option A — Venv).
 
 ## Tauri client: tray icon not showing (Wayland)
 

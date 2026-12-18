@@ -14,7 +14,7 @@ on:
         required: false
         type: string
       build_ref:
-        description: 'Ref to build from (e.g. master). Leave empty to build from the release tag.'
+        description: 'Ref to build from (e.g. main). Leave empty to build from the release tag.'
         required: false
         type: string
 
@@ -52,7 +52,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7.0.1
         with:
-          # When build_ref is set (e.g. master), build from that ref and still upload to release_tag
+          # When build_ref is set (e.g. main), build from that ref and still upload to release_tag
           ref: ${{ github.event.inputs.build_ref || github.event.release.tag_name || github.event.inputs.release_tag || github.ref }}
 
       - name: Install Linux dependencies

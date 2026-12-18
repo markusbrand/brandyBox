@@ -24,7 +24,7 @@ The backend image is published to [GitHub Container Registry (GHCR)](https://git
 2. **Create a config directory and `.env`** (no clone: download the example from the repo):
    ```bash
    mkdir -p ~/brandybox-backend && cd ~/brandybox-backend
-   curl -sL https://raw.githubusercontent.com/markusbrand/brandyBox/master/backend/.env.example -o .env
+   curl -sL https://raw.githubusercontent.com/markusbrand/brandyBox/main/backend/.env.example -o .env
    # Edit .env and set BRANDYBOX_JWT_SECRET, SMTP, admin, etc. (no quotes needed for values)
    ```
    Set at least: `BRANDYBOX_JWT_SECRET` (e.g. `openssl rand -hex 32`), SMTP vars, `BRANDYBOX_ADMIN_EMAIL`, `BRANDYBOX_ADMIN_INITIAL_PASSWORD`, and `BRANDYBOX_CORS_ORIGINS` (comma-separated; include **both** your HTTPS tunnel origin and any **LAN** browser origin, e.g. `http://192.168.0.152:8081`, or the web UI cannot call the API from the phone on Wi‑Fi). Bcrypt limits passwords to 72 bytes. Optional: `BRANDYBOX_MAX_SINGLE_UPLOAD_BYTES` (integer) caps one upload body with HTTP 413 — useful if a reverse proxy enforces a lower max body than your quotas (see `backend/.env.example`). For **Google sign-in**, set `BRANDYBOX_GOOGLE_CLIENT_ID`, `BRANDYBOX_GOOGLE_CLIENT_SECRET`, and `BRANDYBOX_PUBLIC_BASE_URL`; redirect URI in Google Cloud must be `{BRANDYBOX_PUBLIC_BASE_URL}/api/auth/google/callback`. Google only signs in users **already created** by an admin.
@@ -174,8 +174,8 @@ python -m tests.e2e.run_autonomous_sync
 
 Releases and changelogs are automated using [Release Please](https://github.com/googleapis/release-please) (`release-please-action`).
 
-- **Conventional Commits**: Commit messages on `master` should follow [Conventional Commits](https://www.conventionalcommits.org/) (e.g. `feat: ...`, `fix: ...`, `perf: ...`, `refactor: ...`, `feat!: ...` for breaking changes).
-- **Automated Release PR**: Release Please automatically creates and maintains a Release PR when changes land on `master`.
+- **Conventional Commits**: Commit messages on `main` should follow [Conventional Commits](https://www.conventionalcommits.org/) (e.g. `feat: ...`, `fix: ...`, `perf: ...`, `refactor: ...`, `feat!: ...` for breaking changes).
+- **Automated Release PR**: Release Please automatically creates and maintains a Release PR when changes land on `main`.
 - **Publishing a Release**: Merging the Release PR automatically tags the repository (`vX.Y.Z`), creates the GitHub Release with compiled release notes, updates version manifests across the Tauri client and web app, and triggers artifact builds for Windows, Linux, and macOS.
 - **Manual Release Script**: Alternatively, `./scripts/release.sh <version>` can be run locally to bump versions and create release tags manually.
 
