@@ -12,6 +12,10 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    env:
+      USES_BUILTIN_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN == '' }}
+    outputs:
+      desktop_release_tag: ${{ env.USES_BUILTIN_TOKEN == 'true' && steps.release.outputs.release_created == 'true' && steps.release.outputs.tag_name || '' }}
     steps:
       - name: Run Release Please
         uses: googleapis/release-please-action@v5.0.3
@@ -21,3 +25,19 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+  dispatch-desktop-build:
+    needs: release-please
+    # Releases made with GITHUB_TOKEN don't fire the published workflow.
+    # With a custom token, the published event already starts the build.
+    if: needs.release-please.outputs.desktop_release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch desktop release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.desktop_release_tag }}
+        run: gh workflow run build-client-release.yml --ref "$GITHUB_REF_NAME" --raw-field "release_tag=$RELEASE_TAG"
