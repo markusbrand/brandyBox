@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.3](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.2...brandybox-v1.4.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **ci:** dispatch desktop builds for built-in token releases ([#134](https://github.com/markusbrand/brandyBox/issues/134)) ([3b38bb3](https://github.com/markusbrand/brandyBox/commit/3b38bb31fe19812fac7e2067869335a997c18ec3))
+
 ## [1.4.2](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.1...brandybox-v1.4.2) (2026-12-18)
 
 
