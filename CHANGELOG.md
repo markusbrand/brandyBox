@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.4](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.3...brandybox-v1.4.4) (2026-12-23)
+
+
+### Documentation
+
+* record Linux release verification ([#136](https://github.com/markusbrand/brandyBox/issues/136)) ([c8e2174](https://github.com/markusbrand/brandyBox/commit/c8e21744db6137b9cb4f381995747c338289b03c))
+
 ## [1.4.3](https://github.com/markusbrand/brandyBox/compare/brandybox-v1.4.2...brandybox-v1.4.3) (2026-12-19)
 
 
